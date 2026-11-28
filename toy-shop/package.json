@@ -14,12 +14,10 @@
     "test:component": "cypress run --component --config-file cypress.component.config.js",
     "test:e2e": "node scripts/run-e2e.mjs",
     "prepare": "node scripts/prepare-hooks.mjs",
-    "server": "json-server db.json --port 3000"
+    "server:dev": "npm --prefix server run dev",
+    "server:start": "npm --prefix server start"
   },
   "dependencies": {
-    "cors": "^2.8.6",
-    "dotenv": "^18.0.6",
-    "express": "^5.2.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.4"

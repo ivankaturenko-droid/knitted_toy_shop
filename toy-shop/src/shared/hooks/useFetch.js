@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { API_BASE_PATH } from '../constants/api.js';
+import { apiRequest } from '../services/apiRequest.js';
 
-export function useFetch(initialPath = null, { immediate = true } = {}) {
+export function useFetch(
+  initialPath = null,
+  { immediate = true, onUnauthorized = false } = {}
+) {
   const [data, setData] = useState(initialPath ? [] : null);
   const [loading, setLoading] = useState(Boolean(initialPath && immediate));
   const [error, setError] = useState(null);
@@ -14,13 +17,10 @@ export function useFetch(initialPath = null, { immediate = true } = {}) {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`${API_BASE_PATH}${path}`, options);
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(
-            result.message || 'Не вдалося отримати дані з сервера.'
-          );
-        }
+        const result = await apiRequest(path, {
+          ...options,
+          onUnauthorized,
+        });
         setData(result);
         setResponsePath(path);
         return result;
@@ -32,7 +32,7 @@ export function useFetch(initialPath = null, { immediate = true } = {}) {
         setLoading(false);
       }
     },
-    [initialPath]
+    [initialPath, onUnauthorized]
   );
 
   useEffect(() => {
