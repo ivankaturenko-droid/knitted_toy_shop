@@ -57,7 +57,7 @@ function AppContent() {
         <AppRoutes />
       </main>
       <Footer isHome={isHome} />
-      {showWelcomeAuth && (
+      {showWelcomeAuth && !auth.loading && !auth.user && (
         <div
           className="auth-prompt-overlay"
           onMouseDown={(event) => {

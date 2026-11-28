@@ -1,51 +1,42 @@
-# В’язані іграшки
+# Інтернет-магазин в’язаних іграшок
 
-Навчальний інтернет-магазин на React, Vite, React Router та JSON Server. Дані
-товарів, користувачів і замовлень зберігаються у `db.json`.
+Навчальний магазин: React, Vite та React Router на frontend; Express, MySQL і Drizzle ORM на backend. Авторизація використовує серверні сесії у MySQL.
 
-## Запуск
+## Встановлення та запуск
 
-У папці `toy-shop` встановіть залежності та запустіть JSON Server і Vite у
-двох терміналах:
+У корені проєкту:
 
 ```sh
 npm install
-npm run server
 npm run dev
 ```
 
-Vite проксує `/api` до JSON Server на порту `3000`.
+У другому терміналі:
 
-## Сторінки та API
+```sh
+npm --prefix server install
+npm run server:dev
+```
 
-- Сторінки: `/`, `/catalog`, `/product/:id`, `/cart`, `/login`, `/register`,
-  `/checkout`, `/account`.
+Перед запуском backend налаштуйте `server/.env` за зразком `server/.env.example` і переконайтеся, що MySQL запущений та база даних створена. Команди створення бази й застосування міграцій описані у [server/README.md](server/README.md).
+
+Vite проксує API-запити до Express на порту `3000`. Перевірка стану: `http://localhost:3000/api/health`.
+
+## Основні API-маршрути
+
 - Товари: `GET /api/products`, `GET /api/products/:id`.
-- Користувачі: `GET /api/users?email=:email`, `POST /api/users`,
-  `PATCH /api/users/:id`.
-  Для перенесення старих записів із відкритим паролем використовується
-  `PUT /api/users/:id`.
-- Замовлення: `GET /api/orders?userId=:id`, `POST /api/orders`.
-
-Нові паролі зберігаються у вигляді PBKDF2-хешу із випадковою сіллю, а не
-відкритим текстом. Під час першого успішного входу старий запис оновлюється.
-Це лише навчальна реалізація: JSON Server не забезпечує справжню серверну
-автентифікацію, тому не використовуйте справжні облікові дані.
-
-У налаштуваннях кабінету можна змінити пароль після перевірки поточного
-пароля. Вихід очищує локальну сесію у поточному браузері; JSON Server не
-керує сеансами на інших пристроях.
-
-Замовлення можна оформити лише після входу. Кожне замовлення містить `userId`,
-перелік товарів із цінами на момент оформлення, суму, дату та статус. У
-кабінеті показуються лише замовлення поточного користувача.
+- Авторизація: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`.
+- Профіль: `GET /api/users/me`, `PATCH /api/users/me`, `PATCH /api/users/me/password`.
+- Замовлення: `POST /api/orders`, `GET /api/orders`.
 
 ## Перевірки
 
 ```sh
 npm run lint
+npm run format
 npm run build
 npm run test:component
 npm run test:e2e
-npm run test
 ```
+
+Наявний `test:e2e` і `db.json` поки обслуговують старий Cypress E2E-стенд на JSON Server. Ці тести ще не адаптовані до серверної авторизації та MySQL, тому не є перевіркою актуального backend.

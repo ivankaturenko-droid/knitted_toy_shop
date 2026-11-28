@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import Button from '../../../shared/components/Button/Button.jsx';
 import Input from '../../../shared/components/Input/Input.jsx';
 import { isValidUkrainianPhone } from '../../../shared/utils/phone.js';
+import { splitPersonName } from '../../../shared/utils/personName.js';
 import styles from './OrderForm.module.css';
 
 const DELIVERY_METHODS = {
@@ -33,29 +34,6 @@ const PAYMENT_METHODS = {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const POSTAL_CODE_PATTERN = /^\d{5}$/;
-
-function getNameParts(fullName = '', preferredLastName = '') {
-  const normalizedName = String(fullName).trim();
-  const normalizedLastName = String(preferredLastName).trim();
-  const nameParts = normalizedName.split(/\s+/).filter(Boolean);
-
-  if (
-    normalizedLastName &&
-    normalizedName
-      .toLocaleLowerCase('uk')
-      .endsWith(normalizedLastName.toLocaleLowerCase('uk'))
-  ) {
-    return {
-      firstName: normalizedName.slice(0, -normalizedLastName.length).trim(),
-      lastName: normalizedLastName,
-    };
-  }
-
-  return {
-    firstName: nameParts[0] || '',
-    lastName: normalizedLastName || nameParts.slice(1).join(' '),
-  };
-}
 
 function addressLabel(address) {
   const building = address.building?.trim();
@@ -136,11 +114,12 @@ export default function OrderForm({
   const [deliveryMethod, setDeliveryMethod] = useState('novaPoshtaBranch');
   const [paymentMethod, setPaymentMethod] = useState('cashOnDelivery');
   const [comment, setComment] = useState('');
-  const userName = getNameParts(initialValues.name, initialValues.lastName);
-  const addressName = getNameParts(defaultAddress?.recipient);
+  const userName = splitPersonName(initialValues);
+  const addressName = splitPersonName({ name: defaultAddress?.recipient });
   const [values, setValues] = useState({
     firstName:
       addressName.firstName || initialValues.firstName || userName.firstName,
+    patronymic: initialValues.patronymic || userName.patronymic,
     lastName:
       addressName.lastName || initialValues.lastName || userName.lastName,
     email: initialValues.email || '',
@@ -199,10 +178,11 @@ export default function OrderForm({
       return;
     }
 
-    const recipient = getNameParts(address.recipient);
+    const recipient = splitPersonName({ name: address.recipient });
     setValues((current) => ({
       ...current,
       firstName: recipient.firstName || current.firstName,
+      patronymic: recipient.patronymic || current.patronymic,
       lastName: recipient.lastName || current.lastName,
       phone: address.phone || current.phone,
       city: address.city || '',
@@ -307,12 +287,14 @@ export default function OrderForm({
     try {
       const delivery = createDelivery();
       const firstName = values.firstName.trim();
+      const patronymic = values.patronymic.trim();
       const lastName = values.lastName.trim();
       await onSubmit({
         customer: {
           firstName,
+          patronymic,
           lastName,
-          name: `${firstName} ${lastName}`,
+          name: [firstName, patronymic, lastName].filter(Boolean).join(' '),
           email: values.email.trim(),
           phone: values.phone.trim(),
           address: delivery.address,
@@ -352,6 +334,14 @@ export default function OrderForm({
             onChange={(event) => updateField('firstName', event.target.value)}
             required
             value={values.firstName}
+          />
+          <FieldInput
+            autoComplete="additional-name"
+            id="patronymic"
+            label="По батькові"
+            name="patronymic"
+            onChange={(event) => updateField('patronymic', event.target.value)}
+            value={values.patronymic}
           />
           <FieldInput
             autoComplete="family-name"

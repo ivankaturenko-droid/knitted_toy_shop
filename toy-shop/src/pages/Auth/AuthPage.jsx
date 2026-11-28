@@ -41,6 +41,8 @@ export default function AuthPage({ mode, isModal = false, onClose }) {
     const form = event.currentTarget;
     const formData = new FormData(form);
     const name = formData.get('name')?.toString().trim();
+    const lastName = formData.get('lastName')?.toString().trim();
+    const patronymic = formData.get('patronymic')?.toString().trim();
     const email = formData.get('email')?.toString().trim();
     const password = formData.get('password')?.toString();
     const passwordConfirmation = formData
@@ -56,7 +58,7 @@ export default function AuthPage({ mode, isModal = false, onClose }) {
     setIsSubmitting(true);
     try {
       if (isRegistration) {
-        await signUp({ name, email, password });
+        await signUp({ name, lastName, patronymic, email, password });
       } else {
         await signIn({ email, password });
       }
@@ -113,6 +115,24 @@ export default function AuthPage({ mode, isModal = false, onClose }) {
               placeholder="Введіть ваше ім’я"
               required
             />
+          )}
+          {isRegistration && (
+            <>
+              <Input
+                autoComplete="additional-name"
+                id="patronymic"
+                label="По батькові (необов’язково)"
+                name="patronymic"
+                placeholder="Введіть по батькові"
+              />
+              <Input
+                autoComplete="family-name"
+                id="lastName"
+                label="Прізвище (необов’язково)"
+                name="lastName"
+                placeholder="Введіть прізвище"
+              />
+            </>
           )}
           <Input
             autoComplete="email"

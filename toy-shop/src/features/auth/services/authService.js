@@ -1,93 +1,69 @@
 import { API_BASE_PATH } from '../../../shared/constants/api.js';
 
-const TOKEN_KEY = 'knitted-toy-token';
-const USER_KEY = 'knitted-toy-user';
+const legacyAuthKeys = ['knitted-toy-token', 'knitted-toy-user'];
 
-function withoutCredentials(user) {
-  return Object.fromEntries(
-    Object.entries(user).filter(
-      ([key]) =>
-        !['password', 'passwordHash', 'passwordSalt', 'salt'].includes(key)
-    )
-  );
-}
-
-function createSalt() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
-    ''
-  );
-}
-
-export async function hashPassword(password, salt) {
-  if (!globalThis.crypto?.subtle || !globalThis.crypto.getRandomValues) {
-    throw new Error('Безпечне збереження пароля недоступне в цьому браузері.');
-  }
-
-  const passwordSalt = salt || createSalt();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits']
-  );
-  const digest = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt: new TextEncoder().encode(passwordSalt),
-      iterations: 120000,
-      hash: 'SHA-256',
-    },
-    key,
-    256
-  );
-  const hash = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
-
-  return { passwordSalt, passwordHash: hash };
-}
-
-export async function migrateLegacyUser(user, password) {
-  const credentials = await hashPassword(password);
-  const response = await fetch(
-    `${API_BASE_PATH}/users/${encodeURIComponent(user.id)}`,
-    {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...withoutCredentials(user), ...credentials }),
-    }
-  );
+async function requestAuth(endpoint, { method = 'GET', body } = {}) {
+  const response = await fetch(`${API_BASE_PATH}/auth/${endpoint}`, {
+    method,
+    credentials: 'include',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
   const result = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(
-      result.message || 'Не вдалося безпечно оновити дані користувача.'
+    const error = new Error(
+      result.message || 'Не вдалося виконати запит авторизації.'
     );
+    error.status = response.status;
+    throw error;
   }
 
   return result;
 }
 
-export function getSavedAuth() {
+function readUserResponse(result) {
+  const user = result?.data?.user;
+  if (!user || typeof user !== 'object') {
+    throw new Error('Сервер повернув некоректні дані користувача.');
+  }
+  return user;
+}
+
+export async function register(details) {
+  const result = await requestAuth('register', {
+    method: 'POST',
+    body: details,
+  });
+  return readUserResponse(result);
+}
+
+export async function login(credentials) {
+  const result = await requestAuth('login', {
+    method: 'POST',
+    body: credentials,
+  });
+  return readUserResponse(result);
+}
+
+export async function fetchCurrentUser() {
   try {
-    const savedUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null');
-    return {
-      token: localStorage.getItem(TOKEN_KEY),
-      user: savedUser ? withoutCredentials(savedUser) : null,
-    };
-  } catch {
-    return { token: null, user: null };
+    const result = await requestAuth('me');
+    return readUserResponse(result);
+  } catch (error) {
+    if (error.status === 401) return null;
+    throw error;
   }
 }
 
-export function saveAuth({ token, user }) {
-  localStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(USER_KEY, JSON.stringify(withoutCredentials(user)));
+export async function logout() {
+  return requestAuth('logout', { method: 'POST', body: {} });
 }
 
-export function clearAuth() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_KEY);
+export function removeLegacyAuthArtifacts() {
+  try {
+    legacyAuthKeys.forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // Storage may be unavailable; authentication itself uses the server session.
+  }
 }

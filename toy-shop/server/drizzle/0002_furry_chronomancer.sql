@@ -1,0 +1,1 @@
+ALTER TABLE `users` ADD `patronymic` varchar(255);

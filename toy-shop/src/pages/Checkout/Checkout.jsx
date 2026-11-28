@@ -3,11 +3,11 @@ import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../../features/auth/hooks/useAuth.js';
 import { useCart } from '../../features/cart/hooks/useCart.js';
 import { useAccountData } from '../../features/account/useAccountData.js';
+import { createOrder } from '../../features/orders/services/ordersService.js';
 import OrderForm from '../../features/orders/components/OrderForm.jsx';
 import OrderSummary from '../../features/orders/components/OrderSummary.jsx';
 import decor from '../../styles/brand-decorations.module.css';
 import { useFetch } from '../../shared/hooks/useFetch.js';
-import { usePost } from '../../shared/hooks/usePost.js';
 import styles from './Checkout.module.css';
 
 function CheckoutFrame({ children }) {
@@ -32,11 +32,11 @@ function isValidCartQuantity(quantity) {
 
 export default function Checkout() {
   const { items: cartItems, clearCart } = useCart();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { addresses } = useAccountData();
   const [completedOrder, setCompletedOrder] = useState(null);
   const [retryError, setRetryError] = useState(null);
-  const { post, loading: isSubmitting } = usePost();
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const {
     data: products,
     loading: isLoadingProducts,
@@ -112,6 +112,14 @@ export default function Checkout() {
     return Number.isFinite(total) ? total : null;
   }, [isLoadingProducts, itemError, orderItems, productsError]);
 
+  if (authLoading) {
+    return (
+      <CheckoutFrame>
+        <p role="status">Перевіряємо сесію…</p>
+      </CheckoutFrame>
+    );
+  }
+
   if (!user) return <Navigate to="/login?returnTo=%2Fcheckout" replace />;
 
   if (completedOrder) {
@@ -168,35 +176,46 @@ export default function Checkout() {
       throw new Error('Перевірте дані товарів у кошику перед оформленням.');
     }
 
-    const savedItems = orderItems.map(
-      ({ productId, name, price, quantity, image }) => ({
-        productId,
-        name,
-        price,
-        quantity,
-        image,
-      })
-    );
-    const order = await post('/orders', {
-      ...formData,
-      userId: user.id,
-      total: goodsTotal,
-      deliveryCost: null,
-      createdAt: new Date().toISOString(),
-      status: 'Нове',
-      items: savedItems,
-    });
+    setIsSubmitting(true);
+    try {
+      const order = await createOrder({
+        customer: {
+          firstName: formData.customer.firstName,
+          patronymic: formData.customer.patronymic,
+          lastName: formData.customer.lastName,
+          email: formData.customer.email,
+          phone: formData.customer.phone,
+        },
+        delivery: {
+          method: formData.delivery.method,
+          details: formData.delivery.details,
+        },
+        paymentMethod: formData.paymentMethod,
+        comment: formData.comment,
+        items: orderItems.map(({ productId, quantity }) => ({
+          productId,
+          quantity,
+        })),
+      });
 
-    if (order.id === undefined || order.id === null) {
-      throw new Error('Сервер не повернув номер створеного замовлення.');
+      if (
+        order.id === undefined ||
+        order.id === null ||
+        !Number.isFinite(order.total) ||
+        !Array.isArray(order.items)
+      ) {
+        throw new Error('Сервер повернув некоректні дані замовлення.');
+      }
+
+      setCompletedOrder({
+        id: order.id,
+        items: order.items.map((item) => ({ ...item, available: true })),
+        total: order.total,
+      });
+      clearCart();
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setCompletedOrder({
-      id: order.id,
-      items: orderItems,
-      total: goodsTotal,
-    });
-    clearCart();
   }
 
   function retryProductRequest() {
