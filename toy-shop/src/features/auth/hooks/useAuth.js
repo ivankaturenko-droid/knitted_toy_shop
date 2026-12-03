@@ -1,80 +1,102 @@
 import {
   createContext,
   createElement,
-  useContext,
   useCallback,
+  useContext,
+  useEffect,
   useMemo,
   useState,
 } from 'react';
-import { useFetch } from '../../../shared/hooks/useFetch.js';
-import { usePost } from '../../../shared/hooks/usePost.js';
-import { clearAuth, getSavedAuth, saveAuth } from '../services/authService.js';
+import { unwrapApiData } from '../../../shared/services/apiRequest.js';
+import {
+  fetchCurrentUser,
+  login as loginRequest,
+  logout as logoutRequest,
+  register,
+  removeLegacyAuthArtifacts,
+} from '../services/authService.js';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [auth, setAuth] = useState(getSavedAuth);
-  const { refetch: fetchUsers } = useFetch(null, { immediate: false });
-  const { post } = usePost();
+  const [auth, setAuth] = useState({ user: null, loading: true, error: null });
+
+  useEffect(() => {
+    let active = true;
+    removeLegacyAuthArtifacts();
+
+    function handleSessionExpired() {
+      setAuth({ user: null, loading: false, error: null });
+    }
+
+    window.addEventListener('auth:session-expired', handleSessionExpired);
+
+    fetchCurrentUser()
+      .then((user) => {
+        if (!active) return;
+        setAuth((current) =>
+          current.loading ? { user, loading: false, error: null } : current
+        );
+      })
+      .catch((error) => {
+        if (!active) return;
+        setAuth((current) =>
+          current.loading ? { user: null, loading: false, error } : current
+        );
+      });
+
+    return () => {
+      active = false;
+      window.removeEventListener('auth:session-expired', handleSessionExpired);
+    };
+  }, []);
+
+  const setAuthenticatedUser = useCallback((user) => {
+    setAuth({ user, loading: false, error: null });
+  }, []);
 
   const signIn = useCallback(
     async (credentials) => {
-      const users = await fetchUsers(
-        `/users?email=${encodeURIComponent(credentials.email.trim().toLowerCase())}`
-      );
-      const user = users.find(
-        (entry) => entry.password === credentials.password
-      );
-      if (!user) throw new Error('Електронна пошта або пароль неправильні.');
-
-      const token = crypto.randomUUID();
-      const result = {
-        token,
-        user: { id: user.id, name: user.name, email: user.email },
-      };
-      saveAuth(result);
-      setAuth(result);
+      const user = await loginRequest(credentials);
+      setAuthenticatedUser(user);
+      return user;
     },
-    [fetchUsers]
+    [setAuthenticatedUser]
   );
 
   const signUp = useCallback(
     async (details) => {
-      const email = details.email.trim().toLowerCase();
-      const existingUsers = await fetchUsers(
-        `/users?email=${encodeURIComponent(email)}`
-      );
-      if (existingUsers.length)
-        throw new Error('Користувач із такою поштою вже існує.');
-
-      const createdUser = await post('/users', { ...details, email });
-      const result = {
-        token: crypto.randomUUID(),
-        user: {
-          id: createdUser.id,
-          name: createdUser.name,
-          email: createdUser.email,
-        },
-      };
-      saveAuth(result);
-      setAuth(result);
+      const user = await register(details);
+      setAuthenticatedUser(user);
+      return user;
     },
-    [fetchUsers, post]
+    [setAuthenticatedUser]
   );
 
-  const logout = useCallback(() => {
-    clearAuth();
-    setAuth({ token: null, user: null });
+  const signOut = useCallback(async () => {
+    await logoutRequest();
+    setAuthenticatedUser(null);
+  }, [setAuthenticatedUser]);
+
+  const updateUser = useCallback((user) => {
+    setAuth((current) => ({
+      ...current,
+      user: unwrapApiData(user),
+      loading: false,
+      error: null,
+    }));
   }, []);
 
   const value = useMemo(
     () => ({
       ...auth,
+      isAuthenticated: Boolean(auth.user),
       signIn,
       signUp,
-      logout,
+      logout: signOut,
+      updateUser,
     }),
-    [auth, signIn, signUp, logout]
+    [auth, signIn, signUp, signOut, updateUser]
   );
 
   return createElement(AuthContext.Provider, { value }, children);

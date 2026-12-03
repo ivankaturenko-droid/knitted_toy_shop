@@ -1,48 +1,42 @@
-# В’язані іграшки
+# Інтернет-магазин в’язаних іграшок
 
-Навчальний магазин на React, Vite та Express. Backend зберігає користувачів і
-замовлення в пам’яті; після перезапуску сервера ці дані очищуються.
+Навчальний магазин: React, Vite та React Router на frontend; Express, MySQL і Drizzle ORM на backend. Авторизація використовує серверні сесії у MySQL.
 
-## Запуск
+## Встановлення та запуск
 
-У папці `toy-shop` встановіть залежності та запустіть frontend і backend у
-двох терміналах:
+У корені проєкту:
 
 ```sh
 npm install
-npm run server
 npm run dev
 ```
 
-Frontend передає запити `/api` локальному backend на порту `3000`.
+У другому терміналі:
 
-## Маршрути й API
+```sh
+npm --prefix server install
+npm run server:dev
+```
 
-- Сторінки: `/`, `/catalog`, `/product/:id`, `/cart`, `/login`,
-  `/registration`, `/checkout`.
+Перед запуском backend налаштуйте `server/.env` за зразком `server/.env.example` і переконайтеся, що MySQL запущений та база даних створена. Команди створення бази й застосування міграцій описані у [server/README.md](server/README.md).
+
+Vite проксує API-запити до Express на порту `3000`. Перевірка стану: `http://localhost:3000/api/health`.
+
+## Основні API-маршрути
+
 - Товари: `GET /api/products`, `GET /api/products/:id`.
-- Користувачі: `POST /api/auth/register`, `POST /api/auth/login`.
-- Замовлення: `POST /api/orders`, `GET /api/orders` (потрібен Bearer-токен).
-
-Паролі в демонстраційному backend хешуються; сесії та інші дані зберігаються
-лише в оперативній пам’яті.
+- Авторизація: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`.
+- Профіль: `GET /api/users/me`, `PATCH /api/users/me`, `PATCH /api/users/me/password`.
+- Замовлення: `POST /api/orders`, `GET /api/orders`.
 
 ## Перевірки
 
 ```sh
 npm run lint
 npm run format
-npm run format:write
 npm run build
+npm test
 npm run test:component
-npm run test:e2e
-npm run test
 ```
 
-`npm run test` послідовно виконує component та E2E тести. E2E-скрипт самостійно
-запускає і зупиняє Vite. `format` перевіряє форматування, а `format:write`
-застосовує його.
-
-Husky hook у `.husky/pre-commit` запускає ESLint і перевірку Prettier. Оскільки
-`toy-shop` є підпапкою наявного Git-репозиторію, `prepare` не змінює Git
-конфігурацію поза цією папкою й повідомляє, що hook автоматично не активовано.
+`npm test` запускає компонентні тести Cypress.

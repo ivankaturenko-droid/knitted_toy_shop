@@ -14,8 +14,23 @@ dist-ssr
 .env
 .env.*
 !.env.example
+/server/.env
+/server/.env.*
+!/server/.env.example
+/server/database/*.local.json
+/server/database/*.db
+/server/database/*.sqlite
+/server/database/*.sqlite-*
+/server/database/*.sqlite3
+/server/database/*.sql
+/server/database/*.dump
+*.sqlite
+*.sqlite-*
+*.sqlite3
 cypress/videos
 cypress/screenshots
+.nyc_output
+coverage
 
 # Editor directories and files
 .vscode/*

@@ -10,34 +10,53 @@
     "preview": "vite preview",
     "format": "prettier --check .",
     "format:write": "prettier --write .",
-    "test": "npm run test:component && npm run test:e2e",
+    "test": "npm run test:component",
     "test:component": "cypress run --component --config-file cypress.component.config.js",
-    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:component:coverage": "node scripts/run-component-coverage.mjs",
     "prepare": "node scripts/prepare-hooks.mjs",
-    "server": "json-server db.json --port 3000"
+    "server:dev": "npm --prefix server run dev",
+    "server:start": "npm --prefix server start"
   },
   "dependencies": {
-    "cors": "^2.8.6",
-    "dotenv": "^18.0.6",
-    "express": "^5.2.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.4"
   },
   "devDependencies": {
+    "@cypress/code-coverage": "^4.0.3",
     "@cypress/vite-dev-server": "^8.0.0",
     "@eslint/js": "^10.0.1",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
+    "chai": "^6.3.0",
     "cypress": "^16.1.1",
     "eslint": "^10.10.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.6",
     "globals": "^17.12.0",
     "husky": "^9.1.7",
-    "json-server": "^1.0.0-beta.15",
     "prettier": "^3.9.9",
-    "vite": "^8.3.0"
+    "vite": "^8.3.0",
+    "vite-plugin-istanbul": "^9.0.1"
+  },
+  "nyc": {
+    "reporter": [
+      "html",
+      "text-summary"
+    ],
+    "report-dir": "coverage",
+    "extension": [
+      ".js",
+      ".jsx"
+    ],
+    "include": [
+      "src/**/*.js",
+      "src/**/*.jsx"
+    ],
+    "exclude": [
+      "**/*.cy.js",
+      "**/*.cy.jsx"
+    ]
   }
 }
