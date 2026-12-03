@@ -4,5 +4,3 @@ coverage
 cypress/videos
 cypress/screenshots
 package-lock.json
-db.json
-scripts/run-e2e.mjs

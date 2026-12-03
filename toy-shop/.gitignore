@@ -29,6 +29,8 @@ dist-ssr
 *.sqlite3
 cypress/videos
 cypress/screenshots
+.nyc_output
+coverage
 
 # Editor directories and files
 .vscode/*
