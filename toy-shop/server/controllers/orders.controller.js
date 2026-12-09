@@ -29,5 +29,24 @@ export function createOrdersController(ordersService) {
         return next(safeError);
       }
     },
+
+    async cancel(req, res, next) {
+      try {
+        const order = await ordersService.cancelOrder(
+          req.authUser.id,
+          req.params.id
+        );
+        return res.status(200).json({ success: true, data: order });
+      } catch (error) {
+        if ([400, 404, 409].includes(error.status)) {
+          return res
+            .status(error.status)
+            .json({ success: false, message: error.message });
+        }
+        const safeError = new Error('Не вдалося скасувати замовлення.');
+        safeError.status = 500;
+        return next(safeError);
+      }
+    },
   };
 }

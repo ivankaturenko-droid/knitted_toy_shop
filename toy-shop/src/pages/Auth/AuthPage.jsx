@@ -116,6 +116,7 @@ export default function AuthPage({ mode, isModal = false, onClose }) {
               required
             />
           )}
+
           {isRegistration && (
             <>
               <Input

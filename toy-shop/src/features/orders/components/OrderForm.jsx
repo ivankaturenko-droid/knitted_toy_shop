@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import Button from '../../../shared/components/Button/Button.jsx';
 import Input from '../../../shared/components/Input/Input.jsx';
 import { isValidUkrainianPhone } from '../../../shared/utils/phone.js';
@@ -99,6 +99,8 @@ export default function OrderForm({
   onSubmit,
   initialValues = {},
   addresses = [],
+  addressesError = null,
+  onRetryAddresses,
   canSubmit = true,
   submitBlockedMessage = '',
 }) {
@@ -109,7 +111,7 @@ export default function OrderForm({
   const defaultAddress =
     addresses.find((address) => address.isDefault) || addresses[0];
   const [selectedAddressId, setSelectedAddressId] = useState(
-    defaultAddress?.id || ''
+    defaultAddress?.id ? String(defaultAddress.id) : ''
   );
   const [deliveryMethod, setDeliveryMethod] = useState('novaPoshtaBranch');
   const [paymentMethod, setPaymentMethod] = useState('cashOnDelivery');
@@ -135,6 +137,12 @@ export default function OrderForm({
 
   function updateField(field, value) {
     setValues((current) => ({ ...current, [field]: value }));
+    if (
+      deliveryMethod === 'ukrposhta' &&
+      ['city', 'street', 'building', 'apartment', 'postalCode'].includes(field)
+    ) {
+      setSelectedAddressId('');
+    }
     setFieldErrors((current) => {
       if (!current[field]) return current;
       const next = { ...current };
@@ -146,6 +154,7 @@ export default function OrderForm({
 
   function changeDeliveryMethod(method) {
     setDeliveryMethod(method);
+    if (method !== 'ukrposhta') setSelectedAddressId('');
     setFieldErrors((current) => {
       const next = { ...current };
       [
@@ -161,45 +170,48 @@ export default function OrderForm({
     setError('');
   }
 
-  function selectAddress(addressId) {
-    setSelectedAddressId(addressId);
-    const address = addresses.find(
-      (savedAddress) => String(savedAddress.id) === addressId
-    );
-    if (!address) {
+  const selectAddress = useCallback(
+    (addressId) => {
+      setSelectedAddressId(addressId);
+      const address = addresses.find(
+        (savedAddress) => String(savedAddress.id) === addressId
+      );
+      if (!address) {
+        setValues((current) => ({
+          ...current,
+          city: initialValues.city || '',
+          street: initialValues.street || '',
+          building: initialValues.building || '',
+          apartment: initialValues.apartment || '',
+          postalCode: initialValues.postalCode || '',
+        }));
+        return;
+      }
+
+      const recipient = splitPersonName({ name: address.recipient });
       setValues((current) => ({
         ...current,
-        city: initialValues.city || '',
-        street: initialValues.street || '',
-        building: initialValues.building || '',
-        apartment: initialValues.apartment || '',
-        postalCode: initialValues.postalCode || '',
+        firstName: recipient.firstName || current.firstName,
+        patronymic: recipient.patronymic || current.patronymic,
+        lastName: recipient.lastName || current.lastName,
+        phone: address.phone || current.phone,
+        city: address.city || '',
+        street: address.street || '',
+        building: address.building || '',
+        apartment: address.apartment || '',
+        postalCode: address.postalCode || '',
       }));
-      return;
-    }
-
-    const recipient = splitPersonName({ name: address.recipient });
-    setValues((current) => ({
-      ...current,
-      firstName: recipient.firstName || current.firstName,
-      patronymic: recipient.patronymic || current.patronymic,
-      lastName: recipient.lastName || current.lastName,
-      phone: address.phone || current.phone,
-      city: address.city || '',
-      street: address.street || '',
-      building: address.building || '',
-      apartment: address.apartment || '',
-      postalCode: address.postalCode || '',
-    }));
-    setFieldErrors((current) => {
-      const next = { ...current };
-      ['city', 'street', 'building', 'postalCode'].forEach((field) => {
-        delete next[field];
+      setFieldErrors((current) => {
+        const next = { ...current };
+        ['city', 'street', 'building', 'postalCode'].forEach((field) => {
+          delete next[field];
+        });
+        return next;
       });
-      return next;
-    });
-    setError('');
-  }
+      setError('');
+    },
+    [addresses, initialValues]
+  );
 
   function validateForm() {
     const errors = {};
@@ -269,6 +281,7 @@ export default function OrderForm({
     return {
       address: addressLabel(address),
       details: address,
+      addressId: selectedAddressId || null,
     };
   }
 
@@ -303,6 +316,7 @@ export default function OrderForm({
           method: deliveryMethod,
           label: DELIVERY_METHODS[deliveryMethod].label,
           address: delivery.address,
+          ...(delivery.addressId ? { addressId: delivery.addressId } : {}),
           details: delivery.details,
         },
         paymentMethod: PAYMENT_METHODS[paymentMethod].label,
@@ -394,6 +408,19 @@ export default function OrderForm({
         className={styles.formSection}
       >
         <h3 id="delivery-address-title">Адреса доставки</h3>
+        {addressesError && (
+          <div className="form-message form-message--error" role="alert">
+            <p>Не вдалося завантажити адреси: {addressesError.message}</p>
+            {onRetryAddresses && (
+              <button
+                onClick={() => onRetryAddresses().catch(() => {})}
+                type="button"
+              >
+                Спробувати ще раз
+              </button>
+            )}
+          </div>
+        )}
         {deliveryMethod === 'ukrposhta' && addresses.length > 0 && (
           <label className={`form-field ${styles.savedAddress}`}>
             Збережена адреса
@@ -403,7 +430,7 @@ export default function OrderForm({
             >
               <option value="">Ввести іншу адресу</option>
               {addresses.map((address) => (
-                <option key={address.id} value={address.id}>
+                <option key={address.id} value={String(address.id)}>
                   {address.recipient} — {addressLabel(address)}
                   {address.isDefault ? ' (основна)' : ''}
                 </option>

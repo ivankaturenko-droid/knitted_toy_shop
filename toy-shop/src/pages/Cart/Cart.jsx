@@ -22,8 +22,15 @@ function formatItemCount(count) {
 }
 
 export default function Cart() {
-  const { items, total, itemCount, setQuantity, removeFromCart, clearCart } =
-    useCart();
+  const {
+    items,
+    total,
+    itemCount,
+    loading,
+    setQuantity,
+    removeFromCart,
+    clearCart,
+  } = useCart();
 
   return (
     <div className={decor.pageDecor}>
@@ -31,7 +38,7 @@ export default function Cart() {
         <header className={styles.header}>
           <h1 className={styles.title}>Мій кошик</h1>
           <p className={styles.subtitle}>{formatItemCount(itemCount)}</p>
-          {items.length > 0 && (
+          {!loading && items.length > 0 && (
             <button
               className={styles.clearButton}
               onClick={clearCart}
@@ -42,7 +49,9 @@ export default function Cart() {
           )}
         </header>
 
-        {items.length === 0 ? (
+        {loading ? (
+          <p role="status">Завантаження кошика…</p>
+        ) : items.length === 0 ? (
           <div className={styles.emptyState}>
             <img
               alt=""

@@ -8,3 +8,10 @@ export function createOrder(order) {
     onUnauthorized: true,
   });
 }
+
+export function cancelOrder(orderId) {
+  return apiRequest(`/orders/${encodeURIComponent(orderId)}/cancel`, {
+    method: 'PATCH',
+    onUnauthorized: true,
+  });
+}

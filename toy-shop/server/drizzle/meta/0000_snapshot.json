@@ -311,6 +311,8 @@
           "notNull": true,
           "autoincrement": false
         },
+
+
         "email": {
           "name": "email",
           "type": "varchar(320)",

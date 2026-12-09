@@ -31,9 +31,18 @@ function isValidCartQuantity(quantity) {
 }
 
 export default function Checkout() {
-  const { items: cartItems, clearCart } = useCart();
+  const {
+    items: cartItems,
+    loading: cartLoading,
+    clearCartAfterOrder,
+  } = useCart();
   const { user, loading: authLoading } = useAuth();
-  const { addresses } = useAccountData();
+  const {
+    addresses,
+    loading: addressesLoading,
+    error: addressesError,
+    refreshAddresses,
+  } = useAccountData();
   const [completedOrder, setCompletedOrder] = useState(null);
   const [retryError, setRetryError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -112,10 +121,12 @@ export default function Checkout() {
     return Number.isFinite(total) ? total : null;
   }, [isLoadingProducts, itemError, orderItems, productsError]);
 
-  if (authLoading) {
+  if (authLoading || cartLoading) {
     return (
       <CheckoutFrame>
-        <p role="status">Перевіряємо сесію…</p>
+        <p role="status">
+          {authLoading ? 'Перевіряємо сесію…' : 'Завантажуємо кошик…'}
+        </p>
       </CheckoutFrame>
     );
   }
@@ -188,14 +199,11 @@ export default function Checkout() {
         },
         delivery: {
           method: formData.delivery.method,
+          addressId: formData.delivery.addressId,
           details: formData.delivery.details,
         },
         paymentMethod: formData.paymentMethod,
         comment: formData.comment,
-        items: orderItems.map(({ productId, quantity }) => ({
-          productId,
-          quantity,
-        })),
       });
 
       if (
@@ -212,7 +220,7 @@ export default function Checkout() {
         items: order.items.map((item) => ({ ...item, available: true })),
         total: order.total,
       });
-      clearCart();
+      clearCartAfterOrder();
     } finally {
       setIsSubmitting(false);
     }
@@ -241,13 +249,19 @@ export default function Checkout() {
     <CheckoutFrame>
       <h1 className="page-heading">Оформлення замовлення</h1>
       <div className={styles.checkoutLayout}>
-        <OrderForm
-          addresses={addresses}
-          canSubmit={canSubmit}
-          initialValues={user}
-          onSubmit={submitOrder}
-          submitBlockedMessage={submitBlockedMessage}
-        />
+        {addressesLoading ? (
+          <p role="status">Завантаження збережених адрес…</p>
+        ) : (
+          <OrderForm
+            addresses={addresses}
+            addressesError={addressesError}
+            onRetryAddresses={refreshAddresses}
+            canSubmit={canSubmit}
+            initialValues={user}
+            onSubmit={submitOrder}
+            submitBlockedMessage={submitBlockedMessage}
+          />
+        )}
         <OrderSummary
           goodsTotal={goodsTotal}
           itemError={itemError}
