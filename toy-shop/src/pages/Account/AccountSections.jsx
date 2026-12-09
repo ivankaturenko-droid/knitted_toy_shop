@@ -9,6 +9,7 @@ import { useAuth } from '../../features/auth/hooks/useAuth.js';
 import { isValidUkrainianPhone } from '../../shared/utils/phone.js';
 import { splitPersonName } from '../../shared/utils/personName.js';
 import { useAccountData } from '../../features/account/useAccountData.js';
+import { cancelOrder as cancelOrderRequest } from '../../features/orders/services/ordersService.js';
 import styles from './AccountSections.module.css';
 
 const addressFields = [
@@ -26,6 +27,12 @@ const EMPTY_PASSWORD_VALUES = {
   newPassword: '',
   confirmPassword: '',
 };
+
+const CANCELLABLE_ORDER_STATUSES = new Set(
+  ['Нове', 'Підтверджено', 'Обробляється'].map((status) =>
+    status.toLocaleLowerCase('uk')
+  )
+);
 
 function PasswordField({
   name,
@@ -445,6 +452,9 @@ export function OrdersSection({
   addToCart,
 }) {
   const [addedOrderId, setAddedOrderId] = useState(null);
+  const [cancelConfirmationId, setCancelConfirmationId] = useState(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState(null);
+  const [cancelError, setCancelError] = useState(null);
   const feedbackTimeout = useRef(null);
   const productById = new Map(
     products.map((product) => [String(product.id), product])
@@ -463,17 +473,17 @@ export function OrdersSection({
     []
   );
 
-  function reorder(order) {
+  async function reorder(order) {
     const items = Array.isArray(order.items) ? order.items : [];
     if (items.length === 0) return;
 
-    items.forEach((item) => {
+    for (const item of items) {
       const product = productById.get(String(item.productId)) || {
         ...item,
         id: item.productId,
       };
-      addToCart(product, item.quantity);
-    });
+      if (!(await addToCart(product, item.quantity))) return;
+    }
 
     setAddedOrderId(String(order.id));
     if (feedbackTimeout.current !== null) {
@@ -483,6 +493,36 @@ export function OrdersSection({
       setAddedOrderId(null);
       feedbackTimeout.current = null;
     }, 1600);
+  }
+
+  async function cancelUserOrder(order) {
+    const orderId = String(order.id);
+    setCancelError(null);
+    setCancellingOrderId(orderId);
+    try {
+      await cancelOrderRequest(order.id);
+    } catch (requestError) {
+      setCancellingOrderId(null);
+      let message = requestError.message || 'Не вдалося скасувати замовлення.';
+      try {
+        await refetch();
+      } catch (refreshError) {
+        message += ` Не вдалося оновити список: ${refreshError.message}`;
+      }
+      setCancelError({ orderId, message });
+      return;
+    }
+
+    setCancelConfirmationId(null);
+    setCancellingOrderId(null);
+    try {
+      await refetch();
+    } catch (requestError) {
+      setCancelError({
+        orderId,
+        message: `Замовлення скасовано, але не вдалося оновити список: ${requestError.message}`,
+      });
+    }
   }
 
   return (
@@ -551,9 +591,27 @@ export function OrdersSection({
               </footer>
               <details className={styles.orderDetails}>
                 <summary>Деталі замовлення</summary>
+                <p>Статус: {getOrderStatus(order.status)}</p>
+                {order.delivery?.label && (
+                  <p>Спосіб доставки: {order.delivery.label}</p>
+                )}
                 <p>
                   Адреса доставки:{' '}
-                  {order.customer?.address || 'Не зазначено в замовленні'}
+                  {order.delivery?.address ||
+                    order.customer?.address ||
+                    'Не зазначено в замовленні'}
+                </p>
+                <p>
+                  Отримувач:{' '}
+                  {order.delivery?.recipient ||
+                    order.customer?.name ||
+                    'Не зазначено'}
+                </p>
+                <p>
+                  Телефон:{' '}
+                  {order.delivery?.phone ||
+                    order.customer?.phone ||
+                    'Не зазначено'}
                 </p>
                 <p>
                   Спосіб оплати:{' '}
@@ -561,7 +619,54 @@ export function OrdersSection({
                     order.customer?.paymentMethod ||
                     'Не зазначено в замовленні'}
                 </p>
+                {order.comment && <p>Коментар: {order.comment}</p>}
               </details>
+              {CANCELLABLE_ORDER_STATUSES.has(
+                String(order.status || 'Нове').toLocaleLowerCase('uk')
+              ) && (
+                <div className={styles.orderActions}>
+                  {cancelConfirmationId === String(order.id) ? (
+                    <>
+                      <span>Скасувати це замовлення?</span>
+                      <button
+                        className="button"
+                        disabled={cancellingOrderId === String(order.id)}
+                        onClick={() => cancelUserOrder(order)}
+                        type="button"
+                      >
+                        {cancellingOrderId === String(order.id)
+                          ? 'Скасовуємо…'
+                          : 'Підтвердити скасування'}
+                      </button>
+                      <button
+                        className="button button--secondary"
+                        disabled={cancellingOrderId === String(order.id)}
+                        onClick={() => setCancelConfirmationId(null)}
+                        type="button"
+                      >
+                        Не скасовувати
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className={styles.textButton}
+                      disabled={cancellingOrderId !== null}
+                      onClick={() => {
+                        setCancelError(null);
+                        setCancelConfirmationId(String(order.id));
+                      }}
+                      type="button"
+                    >
+                      Скасувати замовлення
+                    </button>
+                  )}
+                  {cancelError?.orderId === String(order.id) && (
+                    <p className={styles.error} role="alert">
+                      {cancelError.message}
+                    </p>
+                  )}
+                </div>
+              )}
             </article>
           ))}
         </>
@@ -605,6 +710,9 @@ export function AddressesSection() {
   const { user } = useAuth();
   const {
     addresses,
+    loading: addressesLoading,
+    error: addressesError,
+    refreshAddresses,
     addAddress,
     saveAddress,
     removeAddress,
@@ -614,6 +722,7 @@ export function AddressesSection() {
   const [editingId, setEditingId] = useState(null);
   const [values, setValues] = useState(emptyAddress);
   const [message, setMessage] = useState('');
+  const [saving, setSaving] = useState(false);
   const profileName = splitPersonName(user);
   const profileRecipient = [
     profileName.firstName,
@@ -645,8 +754,9 @@ export function AddressesSection() {
     setMessage('');
   }
 
-  function save(event) {
+  async function save(event) {
     event.preventDefault();
+    if (saving) return;
     const phone = String(values.phone || '').trim();
     if (!phone) {
       setMessage('Вкажіть номер телефону.');
@@ -668,12 +778,37 @@ export function AddressesSection() {
       apartment: values.apartment.trim(),
       postalCode: values.postalCode.trim(),
     };
-    if (editingId === 'new') {
-      addAddress(address);
-    } else {
-      saveAddress(address);
+    setSaving(true);
+    try {
+      if (editingId === 'new') {
+        await addAddress(address);
+      } else {
+        await saveAddress(address);
+      }
+      cancelEditing();
+    } catch (error) {
+      setMessage(error.message || 'Не вдалося зберегти адресу.');
+    } finally {
+      setSaving(false);
     }
-    cancelEditing();
+  }
+
+  async function changeDefault(addressId) {
+    setMessage('');
+    try {
+      await setDefaultAddress(addressId);
+    } catch (error) {
+      setMessage(error.message || 'Не вдалося змінити основну адресу.');
+    }
+  }
+
+  async function deleteAddress(addressId) {
+    setMessage('');
+    try {
+      await removeAddress(addressId);
+    } catch (error) {
+      setMessage(error.message || 'Не вдалося видалити адресу.');
+    }
   }
 
   function updateField(field, value) {
@@ -704,6 +839,23 @@ export function AddressesSection() {
       {addresses.length === 0 && !editingId && (
         <p className={styles.addressEmpty}>Збережених адрес ще немає</p>
       )}
+      {addressesLoading && <p role="status">Завантаження адрес…</p>}
+      {addressesError && (
+        <div role="alert">
+          <p>Не вдалося завантажити адреси: {addressesError.message}</p>
+          <button
+            onClick={() => refreshAddresses().catch(() => {})}
+            type="button"
+          >
+            Спробувати ще раз
+          </button>
+        </div>
+      )}
+      {message && (
+        <p className={styles.error} role="alert">
+          {message}
+        </p>
+      )}
       <div className={styles.addressList}>
         {addresses.map((address) => (
           <article className={styles.addressCard} key={address.id}>
@@ -726,7 +878,8 @@ export function AddressesSection() {
               {!address.isDefault && (
                 <button
                   className={styles.textButton}
-                  onClick={() => setDefaultAddress(address.id)}
+                  disabled={saving || addressesLoading}
+                  onClick={() => changeDefault(address.id)}
                   type="button"
                 >
                   Зробити основною
@@ -734,7 +887,8 @@ export function AddressesSection() {
               )}
               <button
                 className={styles.textButton}
-                onClick={() => removeAddress(address.id)}
+                disabled={saving || addressesLoading}
+                onClick={() => deleteAddress(address.id)}
                 type="button"
               >
                 Видалити
@@ -752,6 +906,8 @@ export function AddressesSection() {
               <input
                 autoComplete={autoComplete}
                 onChange={(event) => updateField(field, event.target.value)}
+                maxLength={field === 'postalCode' ? 5 : undefined}
+                pattern={field === 'postalCode' ? '[0-9]{5}' : undefined}
                 required={!['apartment'].includes(field)}
                 type={field === 'phone' ? 'tel' : 'text'}
                 value={values[field]}
@@ -768,17 +924,13 @@ export function AddressesSection() {
             />
             Зробити основною адресою
           </label>
-          {message && (
-            <p className={styles.error} role="alert">
-              {message}
-            </p>
-          )}
           <div className={styles.actions}>
-            <button className="button" type="submit">
-              Зберегти адресу
+            <button className="button" disabled={saving} type="submit">
+              {saving ? 'Збереження…' : 'Зберегти адресу'}
             </button>
             <button
               className="button button--secondary"
+              disabled={saving}
               onClick={cancelEditing}
               type="button"
             >

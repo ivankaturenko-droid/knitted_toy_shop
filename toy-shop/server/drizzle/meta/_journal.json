@@ -22,6 +22,20 @@
       "when": 1795870965519,
       "tag": "0002_furry_chronomancer",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1796287104585,
+      "tag": "0003_funny_cassandra_nova",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1796760944744,
+      "tag": "0004_nice_stone_men",
+      "breakpoints": true
     }
   ]
 }

@@ -24,9 +24,8 @@ export default function ProductCard({ product, onAddToCart }) {
     return () => window.clearTimeout(timer);
   }, [addedAt]);
 
-  function handleAddToCart() {
-    onAddToCart(product);
-    setAddedAt(Date.now());
+  async function handleAddToCart() {
+    if ((await onAddToCart(product)) !== false) setAddedAt(Date.now());
   }
 
   return (

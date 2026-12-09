@@ -105,6 +105,7 @@ export default function Account() {
     );
   }
 
+  const accountDisplayName = user.name || 'Користувач';
   const activeSection = location.pathname
     .replace(/^\/account\/?/, '')
     .split('/')[0];
@@ -192,7 +193,7 @@ export default function Account() {
                   .toLocaleUpperCase('uk')}
               </span>
               <span>
-                <strong>{user.name || 'Користувач'}</strong>
+                <strong>{accountDisplayName}</strong>
                 <small>{user.email}</small>
               </span>
             </div>

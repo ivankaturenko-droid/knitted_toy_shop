@@ -1,4 +1,5 @@
 import {
+  boolean,
   int,
   index,
   json,
@@ -45,6 +46,59 @@ export const products = mysqlTable(
   ]
 );
 
+export const cartItems = mysqlTable(
+  'cart_items',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    userId: varchar('user_id', { length: 64 })
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+    productId: varchar('product_id', { length: 128 })
+      .notNull()
+      .references(() => products.id, {
+        onDelete: 'cascade',
+        onUpdate: 'cascade',
+      }),
+    quantity: int('quantity', { unsigned: true }).notNull(),
+  },
+  (table) => [
+    uniqueIndex('cart_items_user_product_uq').on(table.userId, table.productId),
+    check('cart_items_quantity_positive', sql`${table.quantity} > 0`),
+  ]
+);
+
+export const cartMergeReceipts = mysqlTable(
+  'cart_merge_receipts',
+  {
+    mergeId: varchar('merge_id', { length: 64 }).primaryKey(),
+    userId: varchar('user_id', { length: 64 })
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [index('cart_merge_receipts_user_id_idx').on(table.userId)]
+);
+
+export const addresses = mysqlTable(
+  'addresses',
+  {
+    id: varchar('id', { length: 64 }).primaryKey(),
+    userId: varchar('user_id', { length: 64 })
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+    recipient: varchar('recipient', { length: 255 }).notNull(),
+    phone: varchar('phone', { length: 40 }).notNull(),
+    city: varchar('city', { length: 255 }).notNull(),
+    street: varchar('street', { length: 255 }).notNull(),
+    building: varchar('building', { length: 100 }).notNull(),
+    apartment: varchar('apartment', { length: 100 }),
+    postalCode: varchar('postal_code', { length: 5 }).notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [index('addresses_user_id_idx').on(table.userId)]
+);
+
 export const orders = mysqlTable(
   'orders',
   {
@@ -58,6 +112,8 @@ export const orders = mysqlTable(
     email: varchar('email', { length: 320 }).notNull(),
     deliveryMethod: varchar('delivery_method', { length: 80 }),
     deliveryAddress: text('delivery_address'),
+    deliveryRecipient: varchar('delivery_recipient', { length: 255 }),
+    deliveryPhone: varchar('delivery_phone', { length: 40 }),
     paymentMethod: varchar('payment_method', { length: 80 }),
     comment: text('comment'),
     total: int('total', { unsigned: true }).notNull(),

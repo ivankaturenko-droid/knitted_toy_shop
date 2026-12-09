@@ -12,6 +12,19 @@ const deliveryMethods = {
   ukrposhta: 'Укрпошта',
 };
 
+const ORDER_STATUSES = {
+  NEW: 'Нове',
+  CONFIRMED: 'Підтверджено',
+  PROCESSING: 'Обробляється',
+  CANCELLED: 'Скасовано',
+};
+
+const CANCELLABLE_ORDER_STATUSES = [
+  ORDER_STATUSES.NEW,
+  ORDER_STATUSES.CONFIRMED,
+  ORDER_STATUSES.PROCESSING,
+];
+
 const paymentMethods = {
   cashOnDelivery: 'Оплата при отриманні',
   cardDemo: 'Оплата на банківську картку',
@@ -140,7 +153,22 @@ function normalizeOrder(input) {
   if (!Object.hasOwn(deliveryMethods, deliveryMethod)) {
     throw requestError(400, 'Оберіть доступний спосіб доставки.');
   }
-  const deliveryAddress = formatDeliveryAddress(deliveryMethod, delivery);
+  const addressId =
+    delivery.addressId == null
+      ? null
+      : readText(delivery.addressId, 'збережена адреса', {
+          required: true,
+          maxLength: 64,
+        });
+  if (addressId && deliveryMethod !== 'ukrposhta') {
+    throw requestError(
+      400,
+      'Збережені адреси доступні лише для доставки Укрпоштою.'
+    );
+  }
+  const deliveryAddress = addressId
+    ? null
+    : formatDeliveryAddress(deliveryMethod, delivery);
 
   const paymentMethodInput = readText(input.paymentMethod, 'спосіб оплати', {
     required: true,
@@ -156,47 +184,13 @@ function normalizeOrder(input) {
   }
 
   const comment = readText(input.comment, 'коментар', { maxLength: 500 });
-  if (!Array.isArray(input.items) || input.items.length === 0) {
-    throw requestError(400, 'Додайте до замовлення хоча б один товар.');
-  }
-  if (input.items.length > MAX_ITEMS) {
-    throw requestError(400, `Замовлення може містити до ${MAX_ITEMS} позицій.`);
-  }
-
-  const seenProductIds = new Set();
-  const items = input.items.map((item) => {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      throw requestError(400, 'Некоректна позиція замовлення.');
-    }
-    const productId = readText(item.productId, 'ідентифікатор товару', {
-      required: true,
-      maxLength: 128,
-    });
-    if (seenProductIds.has(productId)) {
-      throw requestError(400, 'Товар не може повторюватися у списку позицій.');
-    }
-    seenProductIds.add(productId);
-
-    if (
-      !Number.isSafeInteger(item.quantity) ||
-      item.quantity < 1 ||
-      item.quantity > MAX_MYSQL_UNSIGNED_INT
-    ) {
-      throw requestError(
-        400,
-        'Кількість товару має бути додатним цілим числом.'
-      );
-    }
-    return { productId, quantity: item.quantity };
-  });
-
   return {
     customer,
     deliveryMethod,
+    addressId,
     deliveryAddress,
     paymentMethod,
     comment,
-    items,
   };
 }
 
@@ -217,6 +211,8 @@ function toApiOrder(order, items) {
       method: order.deliveryMethod,
       label: deliveryMethods[order.deliveryMethod] || order.deliveryMethod,
       address: order.deliveryAddress,
+      recipient: order.deliveryRecipient,
+      phone: order.deliveryPhone,
     },
     paymentMethod: order.paymentMethod,
     comment: order.comment,
@@ -232,30 +228,45 @@ export function createOrdersService(ordersRepository) {
     async createOrder(userId, input) {
       const orderInput = normalizeOrder(input);
       return ordersRepository.transaction(async (repository) => {
-        const productIds = orderInput.items.map((item) => item.productId);
-        const foundProducts = await repository.findProductsByIds(productIds);
-        const productById = new Map(
-          foundProducts.map((product) => [product.id, product])
-        );
-        const missingIds = productIds.filter((id) => !productById.has(id));
-        if (missingIds.length) {
+        const cartItems = await repository.findCartItems(userId);
+        if (cartItems.length === 0) {
+          throw requestError(400, 'Додайте до замовлення хоча б один товар.');
+        }
+        if (cartItems.length > MAX_ITEMS) {
           throw requestError(
-            404,
-            'Один або кілька товарів більше не доступні.'
+            400,
+            `Замовлення може містити до ${MAX_ITEMS} позицій.`
           );
+        }
+
+        let deliveryAddress = orderInput.deliveryAddress;
+        let deliveryRecipient = orderInput.customer.name;
+        let deliveryPhone = orderInput.customer.phone;
+        if (orderInput.addressId) {
+          const savedAddress = await repository.findAddressByUserId(
+            userId,
+            orderInput.addressId
+          );
+          if (!savedAddress) {
+            throw requestError(404, 'Збережену адресу не знайдено.');
+          }
+          deliveryAddress = formatDeliveryAddress('ukrposhta', {
+            details: savedAddress,
+          });
+          deliveryRecipient = savedAddress.recipient;
+          deliveryPhone = savedAddress.phone;
         }
 
         // Current catalog entries all have stock = NULL, and the shop has no
         // stock reservation/decrement behavior. NULL therefore remains
         // untracked inventory; this flow checks that product records exist.
-        const items = orderInput.items.map(({ productId, quantity }) => {
-          const product = productById.get(productId);
+        const items = cartItems.map((item) => {
           return {
-            productId,
-            name: product.name,
-            image: product.image,
-            quantity,
-            price: product.price,
+            productId: item.id,
+            name: item.name,
+            image: item.image,
+            quantity: item.quantity,
+            price: item.price,
           };
         });
         const total = items.reduce(
@@ -274,11 +285,13 @@ export function createOrdersService(ordersRepository) {
           phone: orderInput.customer.phone,
           email: orderInput.customer.email,
           deliveryMethod: orderInput.deliveryMethod,
-          deliveryAddress: orderInput.deliveryAddress,
+          deliveryAddress,
+          deliveryRecipient,
+          deliveryPhone,
           paymentMethod: orderInput.paymentMethod,
           comment: orderInput.comment || null,
           total,
-          status: 'Нове',
+          status: ORDER_STATUSES.NEW,
           createdAt: now,
         };
         await repository.insertOrder(order);
@@ -290,6 +303,7 @@ export function createOrdersService(ordersRepository) {
             price: item.price,
           }))
         );
+        await repository.clearCart(userId);
 
         return toApiOrder(order, items);
       });
@@ -309,6 +323,29 @@ export function createOrdersService(ordersRepository) {
           }))
         )
       );
+    },
+
+    async cancelOrder(userId, orderIdInput) {
+      const orderId = readText(orderIdInput, 'номер замовлення', {
+        required: true,
+        maxLength: 64,
+      });
+      const result = await ordersRepository.cancelOrder(
+        userId,
+        orderId,
+        CANCELLABLE_ORDER_STATUSES,
+        ORDER_STATUSES.CANCELLED
+      );
+      if (result.kind === 'notFound') {
+        throw requestError(404, 'Замовлення не знайдено.');
+      }
+      if (result.kind === 'notCancellable') {
+        throw requestError(
+          409,
+          `Замовлення зі статусом «${result.status}» не можна скасувати.`
+        );
+      }
+      return { id: orderId, status: ORDER_STATUSES.CANCELLED };
     },
   };
 }

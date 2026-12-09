@@ -12,6 +12,7 @@ export default function Product({ isModal = false }) {
   const navigate = useNavigate();
   const { addToCart } = useCart();
   const [added, setAdded] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const {
     data: product,
@@ -33,6 +34,12 @@ export default function Product({ isModal = false }) {
 
   function closeModal(event) {
     if (event.target === event.currentTarget) navigate(-1);
+  }
+
+  async function handleAddToCart() {
+    setAdding(true);
+    if (await addToCart(product, quantity)) setAdded(true);
+    setAdding(false);
   }
 
   if (loading) return <p role="status">Завантаження товару…</p>;
@@ -98,13 +105,11 @@ export default function Product({ isModal = false }) {
         />
         <Button
           className={styles.action}
-          onClick={() => {
-            addToCart(product, quantity);
-            setAdded(true);
-          }}
+          disabled={adding}
+          onClick={handleAddToCart}
           type="button"
         >
-          {added ? 'Додано в кошик' : 'Додати в кошик'}
+          {adding ? 'Додаємо…' : added ? 'Додано в кошик' : 'Додати в кошик'}
         </Button>
       </div>
     </article>
