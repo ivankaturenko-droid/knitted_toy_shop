@@ -345,6 +345,17 @@
   overflow-wrap: anywhere;
 }
 
+.orderActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.orderActions .error {
+  flex-basis: 100%;
+}
+
 .addressCard {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;

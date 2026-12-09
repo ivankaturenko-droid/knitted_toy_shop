@@ -5,6 +5,7 @@ export function createOrdersRouter(ordersController, requireAuth) {
 
   router.post('/', requireAuth, ordersController.create);
   router.get('/', requireAuth, ordersController.list);
+  router.patch('/:id/cancel', requireAuth, ordersController.cancel);
 
   return router;
 }

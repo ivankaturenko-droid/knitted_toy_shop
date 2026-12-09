@@ -1,30 +1,53 @@
-import { asc, desc, eq, inArray } from 'drizzle-orm';
-import { orderItems, orders, products } from '../src/database/mysql-schema.js';
+import { and, asc, desc, eq } from 'drizzle-orm';
+import {
+  addresses,
+  cartItems,
+  orderItems,
+  orders,
+  products,
+} from '../src/database/mysql-schema.js';
 
 export function createOrdersRepository(database) {
   return {
     transaction(work) {
       return database.transaction(async (transaction) =>
         work({
-          async findProductsByIds(ids) {
+          async findCartItems(userId) {
             return transaction
               .select({
                 id: products.id,
                 name: products.name,
                 price: products.price,
                 image: products.image,
-                stock: products.stock,
+                quantity: cartItems.quantity,
               })
-              .from(products)
-              .where(inArray(products.id, ids))
-              .orderBy(asc(products.id))
+              .from(cartItems)
+              .innerJoin(products, eq(products.id, cartItems.productId))
+              .where(eq(cartItems.userId, userId))
+              .orderBy(asc(cartItems.id))
               .for('update');
+          },
+          async findAddressByUserId(userId, addressId) {
+            const [address] = await transaction
+              .select()
+              .from(addresses)
+              .where(
+                and(eq(addresses.userId, userId), eq(addresses.id, addressId))
+              )
+              .limit(1)
+              .for('update');
+            return address ?? null;
           },
           insertOrder(order) {
             return transaction.insert(orders).values(order);
           },
           insertOrderItems(items) {
             return transaction.insert(orderItems).values(items);
+          },
+          clearCart(userId) {
+            return transaction
+              .delete(cartItems)
+              .where(eq(cartItems.userId, userId));
           },
         })
       );
@@ -41,6 +64,8 @@ export function createOrdersRepository(database) {
             email: orders.email,
             deliveryMethod: orders.deliveryMethod,
             deliveryAddress: orders.deliveryAddress,
+            deliveryRecipient: orders.deliveryRecipient,
+            deliveryPhone: orders.deliveryPhone,
             paymentMethod: orders.paymentMethod,
             comment: orders.comment,
             total: orders.total,
@@ -80,6 +105,34 @@ export function createOrdersRepository(database) {
         }
       }
       return [...orderById.values()];
+    },
+
+    cancelOrder(userId, orderId, cancellableStatuses, cancelledStatus) {
+      return database.transaction(async (transaction) => {
+        const [order] = await transaction
+          .select({ id: orders.id, status: orders.status })
+          .from(orders)
+          .where(and(eq(orders.id, orderId), eq(orders.userId, userId)))
+          .limit(1)
+          .for('update');
+
+        if (!order) return { kind: 'notFound' };
+        if (!cancellableStatuses.includes(order.status)) {
+          return { kind: 'notCancellable', status: order.status };
+        }
+
+        await transaction
+          .update(orders)
+          .set({ status: cancelledStatus })
+          .where(
+            and(
+              eq(orders.id, orderId),
+              eq(orders.userId, userId),
+              eq(orders.status, order.status)
+            )
+          );
+        return { kind: 'cancelled' };
+      });
     },
   };
 }

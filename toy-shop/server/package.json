@@ -14,7 +14,8 @@
     "db:init": "node src/database/mysql-init.js",
     "db:create": "node src/database/create-database.js",
     "db:generate": "node scripts/drizzle-kit-cli.js generate",
-    "db:migrate": "node scripts/drizzle-kit-cli.js migrate"
+    "db:migrate": "node scripts/drizzle-kit-cli.js migrate",
+    "test": "node --test"
   },
   "dependencies": {
     "argon2": "^0.45.2",

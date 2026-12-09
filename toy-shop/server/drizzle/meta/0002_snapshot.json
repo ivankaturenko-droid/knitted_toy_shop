@@ -354,6 +354,7 @@
           "notNull": false,
           "autoincrement": false
         },
+
         "patronymic": {
           "name": "patronymic",
           "type": "varchar(255)",
