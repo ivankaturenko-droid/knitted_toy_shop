@@ -13,6 +13,8 @@
     "test": "npm run test:component",
     "test:component": "cypress run --component --config-file cypress.component.config.js",
     "test:component:coverage": "node scripts/run-component-coverage.mjs",
+    "test:e2e": "node scripts/run-e2e.mjs run",
+    "test:e2e:open": "node scripts/run-e2e.mjs open",
     "prepare": "node scripts/prepare-hooks.mjs",
     "server:dev": "npm --prefix server run dev",
     "server:start": "npm --prefix server start"
