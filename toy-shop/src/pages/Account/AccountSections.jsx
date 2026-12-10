@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { API_BASE_PATH } from '../../shared/constants/api.js';
+import {
+  changeMyPassword,
+  getMyProfile,
+  updateMyProfile,
+} from '../../features/account/services/profileService.js';
+import { useAuth } from '../../features/auth/hooks/useAuth.js';
 import { isValidUkrainianPhone } from '../../shared/utils/phone.js';
+import { splitPersonName } from '../../shared/utils/personName.js';
 import { useAccountData } from '../../features/account/useAccountData.js';
-import { hashPassword } from '../../features/auth/services/authService.js';
-import { useFetch } from '../../shared/hooks/useFetch.js';
+import { cancelOrder as cancelOrderRequest } from '../../features/orders/services/ordersService.js';
 import styles from './AccountSections.module.css';
 
 const addressFields = [
@@ -22,11 +27,53 @@ const EMPTY_PASSWORD_VALUES = {
   newPassword: '',
   confirmPassword: '',
 };
-const EMPTY_PASSWORD_VISIBILITY = {
-  currentPassword: false,
-  newPassword: false,
-  confirmPassword: false,
-};
+
+const CANCELLABLE_ORDER_STATUSES = new Set(
+  ['Нове', 'Підтверджено', 'Обробляється'].map((status) =>
+    status.toLocaleLowerCase('uk')
+  )
+);
+
+function PasswordField({
+  name,
+  label,
+  value,
+  onChange,
+  disabled,
+  autoComplete,
+  minLength,
+}) {
+  const [visible, setVisible] = useState(false);
+  const inputId = `account-${name}`;
+  return (
+    <div className={styles.passwordField}>
+      <label htmlFor={inputId}>{label}</label>
+      <div className={styles.passwordInput}>
+        <input
+          autoComplete={autoComplete}
+          disabled={disabled}
+          id={inputId}
+          minLength={minLength}
+          name={name}
+          onChange={onChange}
+          required
+          type={visible ? 'text' : 'password'}
+          value={value}
+        />
+        <button
+          aria-label={`${visible ? 'Приховати' : 'Показати'} ${label.toLocaleLowerCase('uk')}`}
+          aria-pressed={visible}
+          className={styles.passwordVisibility}
+          disabled={disabled}
+          onClick={() => setVisible((current) => !current)}
+          type="button"
+        >
+          {visible ? 'Сховати' : 'Показати'}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function getProductImage(product) {
   if (!product?.image) return null;
@@ -177,26 +224,59 @@ export function OverviewSection({
 }
 
 export function ProfileSection({ user, updateUser }) {
-  const nameParts = (user.name || '').trim().split(/\s+/).filter(Boolean);
   const [editing, setEditing] = useState(false);
   const [values, setValues] = useState({
-    firstName: nameParts[0] || '',
-    lastName: user.lastName || nameParts.slice(1).join(' '),
-    phone: user.phone || '',
+    firstName: '',
+    patronymic: '',
+    lastName: '',
+    email: '',
+    phone: '',
   });
   const [message, setMessage] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
   const saveInProgress = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    getMyProfile()
+      .then((profile) => {
+        if (!active) return;
+        updateUser(profile);
+        const personName = splitPersonName(profile);
+        setValues({
+          firstName: personName.firstName,
+          patronymic: personName.patronymic,
+          lastName: personName.lastName,
+          email: profile.email || '',
+          phone: profile.phone || '',
+        });
+        setLoading(false);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setMessage({
+          type: 'error',
+          text: error.message || 'Не вдалося завантажити профіль.',
+        });
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [updateUser]);
 
   function updateField(field, value) {
     setValues((current) => ({ ...current, [field]: value }));
   }
 
   function cancelEditing() {
-    const currentParts = (user.name || '').trim().split(/\s+/).filter(Boolean);
+    const personName = splitPersonName(user);
     setValues({
-      firstName: currentParts[0] || '',
-      lastName: user.lastName || currentParts.slice(1).join(' '),
+      firstName: personName.firstName,
+      patronymic: personName.patronymic,
+      lastName: personName.lastName,
+      email: user.email || '',
       phone: user.phone || '',
     });
     setEditing(false);
@@ -208,13 +288,22 @@ export function ProfileSection({ user, updateUser }) {
     if (saveInProgress.current) return;
     setMessage(null);
     const firstName = values.firstName.trim();
+    const patronymic = values.patronymic.trim();
     const lastName = values.lastName.trim();
+    const email = values.email.trim().toLowerCase();
     const phone = values.phone.trim();
     if (!firstName) {
       setMessage({ type: 'error', text: 'Вкажіть ім’я.' });
       return;
     }
-    if (phone && !/^\+?[\d\s()-]{7,20}$/.test(phone)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setMessage({
+        type: 'error',
+        text: 'Вкажіть коректну електронну адресу.',
+      });
+      return;
+    }
+    if (phone && !isValidUkrainianPhone(phone)) {
       setMessage({ type: 'error', text: 'Перевірте формат номера телефону.' });
       return;
     }
@@ -222,35 +311,23 @@ export function ProfileSection({ user, updateUser }) {
     saveInProgress.current = true;
     setSaving(true);
     try {
-      const response = await fetch(
-        `${API_BASE_PATH}/users/${encodeURIComponent(user.id)}`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: [firstName, lastName].filter(Boolean).join(' '),
-            lastName,
-            phone,
-          }),
-        }
-      );
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(result.message || 'Не вдалося зберегти профіль.');
-      }
-      const safeUser = Object.fromEntries(
-        Object.entries(result).filter(
-          ([key]) =>
-            !['password', 'passwordHash', 'passwordSalt', 'salt'].includes(key)
-        )
-      );
-      updateUser(safeUser);
+      const updatedUser = await updateMyProfile({
+        name: firstName,
+        lastName,
+        patronymic,
+        email,
+        phone,
+      });
+      updateUser(updatedUser);
       setEditing(false);
       setMessage({ type: 'success', text: 'Зміни профілю збережено.' });
     } catch (error) {
       setMessage({
         type: 'error',
-        text: error.message || 'Не вдалося зберегти профіль.',
+        text:
+          error.status === 409
+            ? 'Ця електронна адреса вже використовується.'
+            : error.message || 'Не вдалося зберегти профіль.',
       });
     } finally {
       saveInProgress.current = false;
@@ -281,6 +358,7 @@ export function ProfileSection({ user, updateUser }) {
         )}
       </div>
       <form className={styles.dataForm} onSubmit={saveProfile}>
+        {loading && <p role="status">Завантаження профілю…</p>}
         <label className="form-field">
           Ім’я
           <input
@@ -289,6 +367,15 @@ export function ProfileSection({ user, updateUser }) {
             onChange={(event) => updateField('firstName', event.target.value)}
             required
             value={values.firstName}
+          />
+        </label>
+        <label className="form-field">
+          По батькові
+          <input
+            autoComplete="additional-name"
+            disabled={!editing}
+            onChange={(event) => updateField('patronymic', event.target.value)}
+            value={values.patronymic}
           />
         </label>
         <label className="form-field">
@@ -302,8 +389,14 @@ export function ProfileSection({ user, updateUser }) {
         </label>
         <label className="form-field">
           Email
-          <input autoComplete="email" disabled value={user.email || ''} />
-          <small>Email не можна змінити в поточній системі авторизації.</small>
+          <input
+            autoComplete="email"
+            disabled={!editing}
+            onChange={(event) => updateField('email', event.target.value)}
+            required
+            type="email"
+            value={values.email}
+          />
         </label>
         <label className="form-field">
           Номер телефону
@@ -326,7 +419,11 @@ export function ProfileSection({ user, updateUser }) {
         )}
         {editing && (
           <div className={styles.actions}>
-            <button className="button" disabled={saving} type="submit">
+            <button
+              className="button"
+              disabled={saving || loading}
+              type="submit"
+            >
               {saving ? 'Збереження…' : 'Зберегти зміни'}
             </button>
             <button
@@ -355,6 +452,9 @@ export function OrdersSection({
   addToCart,
 }) {
   const [addedOrderId, setAddedOrderId] = useState(null);
+  const [cancelConfirmationId, setCancelConfirmationId] = useState(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState(null);
+  const [cancelError, setCancelError] = useState(null);
   const feedbackTimeout = useRef(null);
   const productById = new Map(
     products.map((product) => [String(product.id), product])
@@ -373,17 +473,17 @@ export function OrdersSection({
     []
   );
 
-  function reorder(order) {
+  async function reorder(order) {
     const items = Array.isArray(order.items) ? order.items : [];
     if (items.length === 0) return;
 
-    items.forEach((item) => {
+    for (const item of items) {
       const product = productById.get(String(item.productId)) || {
         ...item,
         id: item.productId,
       };
-      addToCart(product, item.quantity);
-    });
+      if (!(await addToCart(product, item.quantity))) return;
+    }
 
     setAddedOrderId(String(order.id));
     if (feedbackTimeout.current !== null) {
@@ -393,6 +493,36 @@ export function OrdersSection({
       setAddedOrderId(null);
       feedbackTimeout.current = null;
     }, 1600);
+  }
+
+  async function cancelUserOrder(order) {
+    const orderId = String(order.id);
+    setCancelError(null);
+    setCancellingOrderId(orderId);
+    try {
+      await cancelOrderRequest(order.id);
+    } catch (requestError) {
+      setCancellingOrderId(null);
+      let message = requestError.message || 'Не вдалося скасувати замовлення.';
+      try {
+        await refetch();
+      } catch (refreshError) {
+        message += ` Не вдалося оновити список: ${refreshError.message}`;
+      }
+      setCancelError({ orderId, message });
+      return;
+    }
+
+    setCancelConfirmationId(null);
+    setCancellingOrderId(null);
+    try {
+      await refetch();
+    } catch (requestError) {
+      setCancelError({
+        orderId,
+        message: `Замовлення скасовано, але не вдалося оновити список: ${requestError.message}`,
+      });
+    }
   }
 
   return (
@@ -461,9 +591,27 @@ export function OrdersSection({
               </footer>
               <details className={styles.orderDetails}>
                 <summary>Деталі замовлення</summary>
+                <p>Статус: {getOrderStatus(order.status)}</p>
+                {order.delivery?.label && (
+                  <p>Спосіб доставки: {order.delivery.label}</p>
+                )}
                 <p>
                   Адреса доставки:{' '}
-                  {order.customer?.address || 'Не зазначено в замовленні'}
+                  {order.delivery?.address ||
+                    order.customer?.address ||
+                    'Не зазначено в замовленні'}
+                </p>
+                <p>
+                  Отримувач:{' '}
+                  {order.delivery?.recipient ||
+                    order.customer?.name ||
+                    'Не зазначено'}
+                </p>
+                <p>
+                  Телефон:{' '}
+                  {order.delivery?.phone ||
+                    order.customer?.phone ||
+                    'Не зазначено'}
                 </p>
                 <p>
                   Спосіб оплати:{' '}
@@ -471,7 +619,54 @@ export function OrdersSection({
                     order.customer?.paymentMethod ||
                     'Не зазначено в замовленні'}
                 </p>
+                {order.comment && <p>Коментар: {order.comment}</p>}
               </details>
+              {CANCELLABLE_ORDER_STATUSES.has(
+                String(order.status || 'Нове').toLocaleLowerCase('uk')
+              ) && (
+                <div className={styles.orderActions}>
+                  {cancelConfirmationId === String(order.id) ? (
+                    <>
+                      <span>Скасувати це замовлення?</span>
+                      <button
+                        className="button"
+                        disabled={cancellingOrderId === String(order.id)}
+                        onClick={() => cancelUserOrder(order)}
+                        type="button"
+                      >
+                        {cancellingOrderId === String(order.id)
+                          ? 'Скасовуємо…'
+                          : 'Підтвердити скасування'}
+                      </button>
+                      <button
+                        className="button button--secondary"
+                        disabled={cancellingOrderId === String(order.id)}
+                        onClick={() => setCancelConfirmationId(null)}
+                        type="button"
+                      >
+                        Не скасовувати
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className={styles.textButton}
+                      disabled={cancellingOrderId !== null}
+                      onClick={() => {
+                        setCancelError(null);
+                        setCancelConfirmationId(String(order.id));
+                      }}
+                      type="button"
+                    >
+                      Скасувати замовлення
+                    </button>
+                  )}
+                  {cancelError?.orderId === String(order.id) && (
+                    <p className={styles.error} role="alert">
+                      {cancelError.message}
+                    </p>
+                  )}
+                </div>
+              )}
             </article>
           ))}
         </>
@@ -512,8 +707,12 @@ const emptyAddress = {
 };
 
 export function AddressesSection() {
+  const { user } = useAuth();
   const {
     addresses,
+    loading: addressesLoading,
+    error: addressesError,
+    refreshAddresses,
     addAddress,
     saveAddress,
     removeAddress,
@@ -523,6 +722,25 @@ export function AddressesSection() {
   const [editingId, setEditingId] = useState(null);
   const [values, setValues] = useState(emptyAddress);
   const [message, setMessage] = useState('');
+  const [saving, setSaving] = useState(false);
+  const profileName = splitPersonName(user);
+  const profileRecipient = [
+    profileName.firstName,
+    profileName.patronymic,
+    profileName.lastName,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  function startAddingAddress() {
+    setValues({
+      ...emptyAddress,
+      recipient: profileRecipient,
+      phone: user?.phone || '',
+    });
+    setEditingId('new');
+    setMessage('');
+  }
 
   function startEditing(address) {
     setValues({ ...address });
@@ -536,8 +754,9 @@ export function AddressesSection() {
     setMessage('');
   }
 
-  function save(event) {
+  async function save(event) {
     event.preventDefault();
+    if (saving) return;
     const phone = String(values.phone || '').trim();
     if (!phone) {
       setMessage('Вкажіть номер телефону.');
@@ -559,12 +778,37 @@ export function AddressesSection() {
       apartment: values.apartment.trim(),
       postalCode: values.postalCode.trim(),
     };
-    if (editingId === 'new') {
-      addAddress(address);
-    } else {
-      saveAddress(address);
+    setSaving(true);
+    try {
+      if (editingId === 'new') {
+        await addAddress(address);
+      } else {
+        await saveAddress(address);
+      }
+      cancelEditing();
+    } catch (error) {
+      setMessage(error.message || 'Не вдалося зберегти адресу.');
+    } finally {
+      setSaving(false);
     }
-    cancelEditing();
+  }
+
+  async function changeDefault(addressId) {
+    setMessage('');
+    try {
+      await setDefaultAddress(addressId);
+    } catch (error) {
+      setMessage(error.message || 'Не вдалося змінити основну адресу.');
+    }
+  }
+
+  async function deleteAddress(addressId) {
+    setMessage('');
+    try {
+      await removeAddress(addressId);
+    } catch (error) {
+      setMessage(error.message || 'Не вдалося видалити адресу.');
+    }
   }
 
   function updateField(field, value) {
@@ -585,10 +829,7 @@ export function AddressesSection() {
         {!editingId && (
           <button
             className={styles.textButton}
-            onClick={() => {
-              setValues(emptyAddress);
-              setEditingId('new');
-            }}
+            onClick={startAddingAddress}
             type="button"
           >
             Додати адресу
@@ -597,6 +838,23 @@ export function AddressesSection() {
       </div>
       {addresses.length === 0 && !editingId && (
         <p className={styles.addressEmpty}>Збережених адрес ще немає</p>
+      )}
+      {addressesLoading && <p role="status">Завантаження адрес…</p>}
+      {addressesError && (
+        <div role="alert">
+          <p>Не вдалося завантажити адреси: {addressesError.message}</p>
+          <button
+            onClick={() => refreshAddresses().catch(() => {})}
+            type="button"
+          >
+            Спробувати ще раз
+          </button>
+        </div>
+      )}
+      {message && (
+        <p className={styles.error} role="alert">
+          {message}
+        </p>
       )}
       <div className={styles.addressList}>
         {addresses.map((address) => (
@@ -620,7 +878,8 @@ export function AddressesSection() {
               {!address.isDefault && (
                 <button
                   className={styles.textButton}
-                  onClick={() => setDefaultAddress(address.id)}
+                  disabled={saving || addressesLoading}
+                  onClick={() => changeDefault(address.id)}
                   type="button"
                 >
                   Зробити основною
@@ -628,7 +887,8 @@ export function AddressesSection() {
               )}
               <button
                 className={styles.textButton}
-                onClick={() => removeAddress(address.id)}
+                disabled={saving || addressesLoading}
+                onClick={() => deleteAddress(address.id)}
                 type="button"
               >
                 Видалити
@@ -646,6 +906,8 @@ export function AddressesSection() {
               <input
                 autoComplete={autoComplete}
                 onChange={(event) => updateField(field, event.target.value)}
+                maxLength={field === 'postalCode' ? 5 : undefined}
+                pattern={field === 'postalCode' ? '[0-9]{5}' : undefined}
                 required={!['apartment'].includes(field)}
                 type={field === 'phone' ? 'tel' : 'text'}
                 value={values[field]}
@@ -662,17 +924,13 @@ export function AddressesSection() {
             />
             Зробити основною адресою
           </label>
-          {message && (
-            <p className={styles.error} role="alert">
-              {message}
-            </p>
-          )}
           <div className={styles.actions}>
-            <button className="button" type="submit">
-              Зберегти адресу
+            <button className="button" disabled={saving} type="submit">
+              {saving ? 'Збереження…' : 'Зберегти адресу'}
             </button>
             <button
               className="button button--secondary"
+              disabled={saving}
               onClick={cancelEditing}
               type="button"
             >
@@ -685,59 +943,11 @@ export function AddressesSection() {
   );
 }
 
-function PasswordField({
-  name,
-  label,
-  value,
-  visible,
-  autoComplete,
-  minLength,
-  autoFocus = false,
-  disabled,
-  onChange,
-  onToggle,
-}) {
-  const inputId = `account-${name}`;
-  return (
-    <div className={styles.passwordField}>
-      <label htmlFor={inputId}>{label}</label>
-      <div className={styles.passwordInput}>
-        <input
-          autoComplete={autoComplete}
-          autoFocus={autoFocus}
-          disabled={disabled}
-          id={inputId}
-          minLength={minLength}
-          name={name}
-          onChange={onChange}
-          required
-          type={visible ? 'text' : 'password'}
-          value={value}
-        />
-        <button
-          aria-label={`${visible ? 'Приховати' : 'Показати'} ${label.toLocaleLowerCase('uk')}`}
-          aria-pressed={visible}
-          className={styles.passwordVisibility}
-          disabled={disabled}
-          onClick={() => onToggle(name)}
-          type="button"
-        >
-          {visible ? 'Сховати' : 'Показати'}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export function SettingsSection({ user, onRequestLogout }) {
-  const { refetch: requestUser } = useFetch(null, { immediate: false });
   const [passwordValues, setPasswordValues] = useState(EMPTY_PASSWORD_VALUES);
-  const [passwordVisibility, setPasswordVisibility] = useState(
-    EMPTY_PASSWORD_VISIBILITY
-  );
   const [passwordError, setPasswordError] = useState('');
   const [passwordSuccess, setPasswordSuccess] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
 
   function updatePasswordField(event) {
     const { name, value } = event.target;
@@ -746,29 +956,17 @@ export function SettingsSection({ user, onRequestLogout }) {
     setPasswordSuccess('');
   }
 
-  function togglePasswordVisibility(field) {
-    setPasswordVisibility((current) => ({
-      ...current,
-      [field]: !current[field],
-    }));
-  }
-
-  async function changePassword(event) {
+  async function submitPasswordChange(event) {
     event.preventDefault();
-    const { currentPassword, newPassword, confirmPassword } = passwordValues;
     setPasswordError('');
     setPasswordSuccess('');
-
+    const { currentPassword, newPassword, confirmPassword } = passwordValues;
     if (!currentPassword || !newPassword || !confirmPassword) {
       setPasswordError('Заповніть усі поля.');
       return;
     }
-    if (newPassword.length < 8) {
-      setPasswordError('Новий пароль має містити щонайменше 8 символів.');
-      return;
-    }
-    if (newPassword === currentPassword) {
-      setPasswordError('Новий пароль має відрізнятися від поточного.');
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      setPasswordError('Новий пароль має містити від 8 до 128 символів.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -776,57 +974,15 @@ export function SettingsSection({ user, onRequestLogout }) {
       return;
     }
 
-    setIsSaving(true);
+    setChangingPassword(true);
     try {
-      const userPath = `/users/${encodeURIComponent(user.id)}`;
-      const storedUser = await requestUser(userPath);
-      if (!storedUser || String(storedUser.id) !== String(user.id)) {
-        throw new Error('Не вдалося знайти запис користувача на сервері.');
-      }
-
-      let currentPasswordMatches = false;
-      if (storedUser.passwordHash && storedUser.passwordSalt) {
-        const { passwordHash } = await hashPassword(
-          currentPassword,
-          storedUser.passwordSalt
-        );
-        currentPasswordMatches = passwordHash === storedUser.passwordHash;
-      } else if (storedUser.password != null) {
-        currentPasswordMatches = storedUser.password === currentPassword;
-      } else {
-        throw new Error('Не вдалося перевірити поточний пароль акаунта.');
-      }
-
-      if (!currentPasswordMatches) {
-        setPasswordError('Поточний пароль неправильний.');
-        return;
-      }
-
-      const credentials = await hashPassword(newPassword);
-      const updatedUser = await requestUser(userPath, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...credentials, password: null }),
-      });
-      if (
-        String(updatedUser.id) !== String(user.id) ||
-        updatedUser.passwordHash !== credentials.passwordHash ||
-        updatedUser.passwordSalt !== credentials.passwordSalt
-      ) {
-        throw new Error('Сервер не підтвердив збереження нового пароля.');
-      }
-
+      await changeMyPassword({ currentPassword, newPassword });
       setPasswordValues(EMPTY_PASSWORD_VALUES);
-      setPasswordVisibility(EMPTY_PASSWORD_VISIBILITY);
       setPasswordSuccess('Пароль успішно змінено.');
     } catch (error) {
-      setPasswordError(
-        error instanceof TypeError
-          ? 'Не вдалося з’єднатися з JSON Server. Перевірте, чи запущений сервер.'
-          : error.message || 'Не вдалося змінити пароль.'
-      );
+      setPasswordError(error.message || 'Не вдалося змінити пароль.');
     } finally {
-      setIsSaving(false);
+      setChangingPassword(false);
     }
   }
 
@@ -851,38 +1007,33 @@ export function SettingsSection({ user, onRequestLogout }) {
         <form
           className={styles.passwordForm}
           noValidate
-          onSubmit={changePassword}
+          onSubmit={submitPasswordChange}
         >
           <PasswordField
             autoComplete="current-password"
-            disabled={isSaving}
+            disabled={changingPassword}
             label="Поточний пароль"
             name="currentPassword"
             onChange={updatePasswordField}
-            onToggle={togglePasswordVisibility}
             value={passwordValues.currentPassword}
-            visible={passwordVisibility.currentPassword}
           />
           <PasswordField
             autoComplete="new-password"
-            disabled={isSaving}
+            disabled={changingPassword}
             label="Новий пароль"
             minLength={8}
             name="newPassword"
             onChange={updatePasswordField}
-            onToggle={togglePasswordVisibility}
             value={passwordValues.newPassword}
-            visible={passwordVisibility.newPassword}
           />
           <PasswordField
             autoComplete="new-password"
-            disabled={isSaving}
+            disabled={changingPassword}
             label="Підтвердження нового пароля"
+            minLength={8}
             name="confirmPassword"
             onChange={updatePasswordField}
-            onToggle={togglePasswordVisibility}
             value={passwordValues.confirmPassword}
-            visible={passwordVisibility.confirmPassword}
           />
           {passwordError && (
             <p className={styles.error} role="alert">
@@ -895,8 +1046,12 @@ export function SettingsSection({ user, onRequestLogout }) {
             </p>
           )}
           <div className={styles.passwordActions}>
-            <button className="button" disabled={isSaving} type="submit">
-              {isSaving ? 'Збереження…' : 'Змінити пароль'}
+            <button
+              className="button"
+              disabled={changingPassword}
+              type="submit"
+            >
+              {changingPassword ? 'Збереження…' : 'Змінити пароль'}
             </button>
           </div>
         </form>

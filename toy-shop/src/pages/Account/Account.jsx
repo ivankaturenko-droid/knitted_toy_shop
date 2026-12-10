@@ -59,18 +59,20 @@ function NavigationIcon({ name }) {
 }
 
 export default function Account() {
-  const { user, logout, updateUser } = useAuth();
+  const { user, loading: authLoading, logout, updateUser } = useAuth();
   const { itemCount, addToCart } = useCart();
   const location = useLocation();
   const navigate = useNavigate();
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutTriggerRef = useRef(null);
   const {
     data: orders = [],
     loading: ordersLoading,
     error: ordersError,
     refetch: refetchOrders,
-  } = useFetch(user ? `/orders?userId=${encodeURIComponent(user.id)}` : null);
+  } = useFetch(user ? '/orders' : null, { onUnauthorized: true });
   const {
     data: products = [],
     loading: productsLoading,
@@ -93,12 +95,17 @@ export default function Account() {
     };
   }, [logoutDialogOpen]);
 
+  if (authLoading) {
+    return <p role="status">Перевіряємо сесію…</p>;
+  }
+
   if (!user) {
     return logoutDialogOpen ? null : (
       <Navigate to="/login?returnTo=%2Faccount" replace />
     );
   }
 
+  const accountDisplayName = user.name || 'Користувач';
   const activeSection = location.pathname
     .replace(/^\/account\/?/, '')
     .split('/')[0];
@@ -106,18 +113,24 @@ export default function Account() {
     return <Navigate to="/account" replace />;
   }
   const title = sectionTitles[activeSection] || sectionTitles[''];
-  const userOrders = orders.filter(
-    (order) => String(order.userId) === String(user.id)
-  );
+  const userOrders = orders;
 
   function requestLogout(event) {
     logoutTriggerRef.current = event.currentTarget;
     setLogoutDialogOpen(true);
   }
 
-  function confirmLogout() {
-    logout();
-    navigate('/', { replace: true });
+  async function confirmLogout() {
+    setLogoutError('');
+    setIsLoggingOut(true);
+    try {
+      await logout();
+      navigate('/', { replace: true });
+    } catch (error) {
+      setLogoutError(error.message || 'Не вдалося завершити сеанс.');
+    } finally {
+      setIsLoggingOut(false);
+    }
   }
 
   function renderSection() {
@@ -180,7 +193,7 @@ export default function Account() {
                   .toLocaleUpperCase('uk')}
               </span>
               <span>
-                <strong>{user.name || 'Користувач'}</strong>
+                <strong>{accountDisplayName}</strong>
                 <small>{user.email}</small>
               </span>
             </div>
@@ -247,6 +260,7 @@ export default function Account() {
               <p id="logout-dialog-description">
                 Ви впевнені, що хочете вийти з облікового запису?
               </p>
+              {logoutError && <p role="alert">{logoutError}</p>}
               <div className={styles.logoutDialogActions}>
                 <button
                   className="button button--secondary"
@@ -257,10 +271,11 @@ export default function Account() {
                 </button>
                 <button
                   className="button"
+                  disabled={isLoggingOut}
                   onClick={confirmLogout}
                   type="button"
                 >
-                  Вийти
+                  {isLoggingOut ? 'Вихід…' : 'Вийти'}
                 </button>
               </div>
             </section>

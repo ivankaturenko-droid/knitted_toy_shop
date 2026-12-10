@@ -54,10 +54,21 @@ function AppContent() {
       <main
         className={isHome ? 'page-content page-content--home' : 'page-content'}
       >
+        {cart.error && (
+          <div className="notice form-message--error" role="alert">
+            <p>{cart.error}</p>
+            <button onClick={() => cart.refreshCart()} type="button">
+              Повторити синхронізацію
+            </button>
+            <button onClick={cart.clearError} type="button">
+              Закрити
+            </button>
+          </div>
+        )}
         <AppRoutes />
       </main>
       <Footer isHome={isHome} />
-      {showWelcomeAuth && (
+      {showWelcomeAuth && !auth.loading && !auth.user && (
         <div
           className="auth-prompt-overlay"
           onMouseDown={(event) => {

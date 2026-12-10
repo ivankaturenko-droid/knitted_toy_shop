@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import Button from '../../../shared/components/Button/Button.jsx';
 import Input from '../../../shared/components/Input/Input.jsx';
 import { isValidUkrainianPhone } from '../../../shared/utils/phone.js';
+import { splitPersonName } from '../../../shared/utils/personName.js';
 import styles from './OrderForm.module.css';
 
 const DELIVERY_METHODS = {
@@ -33,29 +34,6 @@ const PAYMENT_METHODS = {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const POSTAL_CODE_PATTERN = /^\d{5}$/;
-
-function getNameParts(fullName = '', preferredLastName = '') {
-  const normalizedName = String(fullName).trim();
-  const normalizedLastName = String(preferredLastName).trim();
-  const nameParts = normalizedName.split(/\s+/).filter(Boolean);
-
-  if (
-    normalizedLastName &&
-    normalizedName
-      .toLocaleLowerCase('uk')
-      .endsWith(normalizedLastName.toLocaleLowerCase('uk'))
-  ) {
-    return {
-      firstName: normalizedName.slice(0, -normalizedLastName.length).trim(),
-      lastName: normalizedLastName,
-    };
-  }
-
-  return {
-    firstName: nameParts[0] || '',
-    lastName: normalizedLastName || nameParts.slice(1).join(' '),
-  };
-}
 
 function addressLabel(address) {
   const building = address.building?.trim();
@@ -121,6 +99,8 @@ export default function OrderForm({
   onSubmit,
   initialValues = {},
   addresses = [],
+  addressesError = null,
+  onRetryAddresses,
   canSubmit = true,
   submitBlockedMessage = '',
 }) {
@@ -131,16 +111,17 @@ export default function OrderForm({
   const defaultAddress =
     addresses.find((address) => address.isDefault) || addresses[0];
   const [selectedAddressId, setSelectedAddressId] = useState(
-    defaultAddress?.id || ''
+    defaultAddress?.id ? String(defaultAddress.id) : ''
   );
   const [deliveryMethod, setDeliveryMethod] = useState('novaPoshtaBranch');
   const [paymentMethod, setPaymentMethod] = useState('cashOnDelivery');
   const [comment, setComment] = useState('');
-  const userName = getNameParts(initialValues.name, initialValues.lastName);
-  const addressName = getNameParts(defaultAddress?.recipient);
+  const userName = splitPersonName(initialValues);
+  const addressName = splitPersonName({ name: defaultAddress?.recipient });
   const [values, setValues] = useState({
     firstName:
       addressName.firstName || initialValues.firstName || userName.firstName,
+    patronymic: initialValues.patronymic || userName.patronymic,
     lastName:
       addressName.lastName || initialValues.lastName || userName.lastName,
     email: initialValues.email || '',
@@ -156,6 +137,12 @@ export default function OrderForm({
 
   function updateField(field, value) {
     setValues((current) => ({ ...current, [field]: value }));
+    if (
+      deliveryMethod === 'ukrposhta' &&
+      ['city', 'street', 'building', 'apartment', 'postalCode'].includes(field)
+    ) {
+      setSelectedAddressId('');
+    }
     setFieldErrors((current) => {
       if (!current[field]) return current;
       const next = { ...current };
@@ -167,6 +154,7 @@ export default function OrderForm({
 
   function changeDeliveryMethod(method) {
     setDeliveryMethod(method);
+    if (method !== 'ukrposhta') setSelectedAddressId('');
     setFieldErrors((current) => {
       const next = { ...current };
       [
@@ -182,44 +170,48 @@ export default function OrderForm({
     setError('');
   }
 
-  function selectAddress(addressId) {
-    setSelectedAddressId(addressId);
-    const address = addresses.find(
-      (savedAddress) => String(savedAddress.id) === addressId
-    );
-    if (!address) {
+  const selectAddress = useCallback(
+    (addressId) => {
+      setSelectedAddressId(addressId);
+      const address = addresses.find(
+        (savedAddress) => String(savedAddress.id) === addressId
+      );
+      if (!address) {
+        setValues((current) => ({
+          ...current,
+          city: initialValues.city || '',
+          street: initialValues.street || '',
+          building: initialValues.building || '',
+          apartment: initialValues.apartment || '',
+          postalCode: initialValues.postalCode || '',
+        }));
+        return;
+      }
+
+      const recipient = splitPersonName({ name: address.recipient });
       setValues((current) => ({
         ...current,
-        city: initialValues.city || '',
-        street: initialValues.street || '',
-        building: initialValues.building || '',
-        apartment: initialValues.apartment || '',
-        postalCode: initialValues.postalCode || '',
+        firstName: recipient.firstName || current.firstName,
+        patronymic: recipient.patronymic || current.patronymic,
+        lastName: recipient.lastName || current.lastName,
+        phone: address.phone || current.phone,
+        city: address.city || '',
+        street: address.street || '',
+        building: address.building || '',
+        apartment: address.apartment || '',
+        postalCode: address.postalCode || '',
       }));
-      return;
-    }
-
-    const recipient = getNameParts(address.recipient);
-    setValues((current) => ({
-      ...current,
-      firstName: recipient.firstName || current.firstName,
-      lastName: recipient.lastName || current.lastName,
-      phone: address.phone || current.phone,
-      city: address.city || '',
-      street: address.street || '',
-      building: address.building || '',
-      apartment: address.apartment || '',
-      postalCode: address.postalCode || '',
-    }));
-    setFieldErrors((current) => {
-      const next = { ...current };
-      ['city', 'street', 'building', 'postalCode'].forEach((field) => {
-        delete next[field];
+      setFieldErrors((current) => {
+        const next = { ...current };
+        ['city', 'street', 'building', 'postalCode'].forEach((field) => {
+          delete next[field];
+        });
+        return next;
       });
-      return next;
-    });
-    setError('');
-  }
+      setError('');
+    },
+    [addresses, initialValues]
+  );
 
   function validateForm() {
     const errors = {};
@@ -289,6 +281,7 @@ export default function OrderForm({
     return {
       address: addressLabel(address),
       details: address,
+      addressId: selectedAddressId || null,
     };
   }
 
@@ -307,12 +300,14 @@ export default function OrderForm({
     try {
       const delivery = createDelivery();
       const firstName = values.firstName.trim();
+      const patronymic = values.patronymic.trim();
       const lastName = values.lastName.trim();
       await onSubmit({
         customer: {
           firstName,
+          patronymic,
           lastName,
-          name: `${firstName} ${lastName}`,
+          name: [firstName, patronymic, lastName].filter(Boolean).join(' '),
           email: values.email.trim(),
           phone: values.phone.trim(),
           address: delivery.address,
@@ -321,6 +316,7 @@ export default function OrderForm({
           method: deliveryMethod,
           label: DELIVERY_METHODS[deliveryMethod].label,
           address: delivery.address,
+          ...(delivery.addressId ? { addressId: delivery.addressId } : {}),
           details: delivery.details,
         },
         paymentMethod: PAYMENT_METHODS[paymentMethod].label,
@@ -352,6 +348,14 @@ export default function OrderForm({
             onChange={(event) => updateField('firstName', event.target.value)}
             required
             value={values.firstName}
+          />
+          <FieldInput
+            autoComplete="additional-name"
+            id="patronymic"
+            label="По батькові"
+            name="patronymic"
+            onChange={(event) => updateField('patronymic', event.target.value)}
+            value={values.patronymic}
           />
           <FieldInput
             autoComplete="family-name"
@@ -404,6 +408,19 @@ export default function OrderForm({
         className={styles.formSection}
       >
         <h3 id="delivery-address-title">Адреса доставки</h3>
+        {addressesError && (
+          <div className="form-message form-message--error" role="alert">
+            <p>Не вдалося завантажити адреси: {addressesError.message}</p>
+            {onRetryAddresses && (
+              <button
+                onClick={() => onRetryAddresses().catch(() => {})}
+                type="button"
+              >
+                Спробувати ще раз
+              </button>
+            )}
+          </div>
+        )}
         {deliveryMethod === 'ukrposhta' && addresses.length > 0 && (
           <label className={`form-field ${styles.savedAddress}`}>
             Збережена адреса
@@ -413,7 +430,7 @@ export default function OrderForm({
             >
               <option value="">Ввести іншу адресу</option>
               {addresses.map((address) => (
-                <option key={address.id} value={address.id}>
+                <option key={address.id} value={String(address.id)}>
                   {address.recipient} — {addressLabel(address)}
                   {address.isDefault ? ' (основна)' : ''}
                 </option>
