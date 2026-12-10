@@ -35,8 +35,8 @@ Vite проксує API-запити до Express на порту `3000`. Пер
 npm run lint
 npm run format
 npm run build
+npm test
 npm run test:component
-npm run test:e2e
 ```
 
-Наявний `test:e2e` і `db.json` поки обслуговують старий Cypress E2E-стенд на JSON Server. Ці тести ще не адаптовані до серверної авторизації та MySQL, тому не є перевіркою актуального backend.
+`npm test` запускає компонентні тести Cypress.
