@@ -1,3 +1,5 @@
+import { expect } from 'chai';
+
 const products = [
   {
     id: 'spider',
@@ -32,6 +34,39 @@ describe('Інтернет-магазин — E2E', () => {
       body: { data: { user: testUser } },
     });
     cy.intercept('GET', '/api/products', { body: products });
+    cy.intercept('GET', '/api/cart', {
+      body: {
+        success: true,
+        data: { items: [], total: 0, itemCount: 0 },
+      },
+    }).as('getCart');
+    cy.intercept('POST', '/api/cart/items', (request) => {
+      const product = products.find(
+        (item) => item.id === request.body.productId
+      );
+      if (!product) {
+        request.reply({
+          statusCode: 404,
+          body: { success: false, message: 'Товар не знайдено.' },
+        });
+        return;
+      }
+
+      const quantity = request.body.quantity;
+      request.reply({
+        body: {
+          success: true,
+          data: {
+            items: [{ ...product, quantity }],
+            total: product.price * quantity,
+            itemCount: quantity,
+          },
+        },
+      });
+    });
+    cy.intercept('GET', '/api/addresses', {
+      body: { success: true, data: [] },
+    });
   });
 
   it('відкриває головну сторінку', () => {
@@ -66,6 +101,7 @@ describe('Інтернет-магазин — E2E', () => {
 
   it('додає товар до кошика й показує правильний вміст та суму', () => {
     cy.visitApp('/catalog');
+    cy.wait('@getCart');
 
     cy.contains('article', 'Павук Спідер')
       .contains('button', 'Додати в кошик')
@@ -98,10 +134,12 @@ describe('Інтернет-магазин — E2E', () => {
       },
     }).as('createOrder');
     cy.visitApp('/catalog');
+    cy.wait('@getCart');
 
     cy.contains('article', 'Павук Спідер')
       .contains('button', 'Додати в кошик')
       .click();
+    cy.contains('button', 'Додано в кошик').should('be.visible');
     cy.get('a[aria-label="Кошик, товарів: 1"]').click();
     cy.contains('a', 'Оформити замовлення').click();
 
@@ -113,11 +151,18 @@ describe('Інтернет-магазин — E2E', () => {
     cy.get('#phone').clear().type(testUser.phone);
     cy.contains('button', 'Підтвердити замовлення').click();
 
-    cy.wait('@createOrder')
-      .its('request.body')
-      .should('deep.include', {
-        items: [{ productId: 'spider', quantity: 1 }],
+    cy.wait('@createOrder').then(({ request }) => {
+      expect(request.body.customer).to.include({
+        email: testUser.email,
+        phone: testUser.phone,
       });
+      expect(request.body.delivery.method).to.equal('novaPoshtaBranch');
+      expect(request.body.delivery.details).to.deep.equal({
+        city: 'Тестове місто',
+        branch: '1',
+      });
+      expect(request.body.paymentMethod).to.equal('Оплата при отриманні');
+    });
     cy.location('pathname').should('eq', '/checkout');
     cy.contains('Ваше замовлення успішно створено.').should('be.visible');
     cy.contains('E2E-ORDER-1').should('be.visible');
