@@ -1,0 +1,11 @@
+:{$PORT:8080} {
+    handle /api/* {
+        reverse_proxy imaginative-wisdom.railway.internal:8080
+    }
+
+    handle {
+        root * /app/dist
+        try_files {path} /index.html
+        file_server
+    }
+}
