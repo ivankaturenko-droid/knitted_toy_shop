@@ -1,1 +1,1 @@
-ALTER TABLE `users` DROP COLUMN `nickname`;
+SELECT 1;
