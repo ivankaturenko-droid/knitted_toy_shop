@@ -56,9 +56,8 @@ export default function ProductCard({ product, onAddToCart }) {
       <div className={styles.details}>
         <h2 className={styles.name}>{product.name}</h2>
         <p className={styles.description}>
-          {product.description ||
-            'В’язана іграшка ручної роботи — затишний друг для щоденних пригод.'}
-        </p>
+  {product.description}
+</p>
         <p className={styles.price}>Ціна: {price}</p>
       </div>
       <div className={styles.actions}>
