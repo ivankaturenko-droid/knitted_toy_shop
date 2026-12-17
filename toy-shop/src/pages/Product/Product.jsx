@@ -90,9 +90,8 @@ export default function Product({ isModal = false }) {
         <p className={styles.price}>{product.price} грн</p>
         <h2 className={styles.sectionTitle}>Опис</h2>
         <p className={styles.description}>
-          {product.description} Іграшка зв’язана вручну з м’якої пряжі та стане
-          затишним подарунком для близької людини.
-        </p>
+  {product.description}
+</p>
         <h2 className={styles.sectionTitle}>Характеристики</h2>
         <p className={styles.meta}>Розмір: 18 см</p>
         <p className={styles.meta}>Матеріал: плюшева пряжа</p>
